@@ -1,0 +1,860 @@
+///|
+pub(all) struct CliOutcome {
+  exit_code : Int32
+  stdout : String
+  stderr : String
+}
+
+///|
+fn usage_text() -> String {
+  "Usage:\n" +
+  "  moonsdjwt inspect <sd-jwt-or-json> [--json]\n" +
+  "  moonsdjwt audit <sd-jwt-or-json> [--strict] [--json]\n" +
+  "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-json> [--require-kb] [--holder-jwk <jwk-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch>] [--kb-max-age <seconds>] [--require-claim <name>] [--json]\n" +
+  "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--json]\n" +
+  "  moonsdjwt present <sd-jwt> [--select <comma-paths>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--json]\n"
+}
+
+///|
+fn parse_int64_str(s : String) -> Int64? {
+  if s.is_empty() {
+    return None
+  }
+  let mut neg = false
+  let mut start = 0
+  if s.has_prefix("-") {
+    neg = true
+    start = 1
+  }
+  if start >= s.length() {
+    return None
+  }
+  let mut acc = 0L
+  let sv = s.clamped_view(start~, end=s.length())
+  for ch in sv {
+    let c = ch.to_int()
+    if c < '0'.to_int() || c > '9'.to_int() {
+      return None
+    }
+    acc = acc * 10L + (c - '0'.to_int()).to_int64()
+  }
+  Some(if neg { -acc } else { acc })
+}
+
+///|
+fn parse_csv(s : String) -> Array[String] {
+  if s.is_empty() {
+    return []
+  }
+  let out : Array[String] = []
+  for part in s.split(",") {
+    let trimmed = part.trim().to_owned()
+    if !trimmed.is_empty() {
+      out.push(trimmed)
+    }
+  }
+  out
+}
+
+///|
+fn take_flag_value(
+  args : ArrayView[String],
+  idx : Int32,
+  flag : String,
+) -> Result[(String, Int32), CliOutcome] {
+  if idx + 1 >= args.length() {
+    Err({
+      exit_code: 2,
+      stdout: "",
+      stderr: "Missing value for flag " + flag + "\n" + usage_text(),
+    })
+  } else {
+    Ok((args[idx + 1], idx + 2))
+  }
+}
+
+///|
+fn cmd_inspect(args : ArrayView[String]) -> CliOutcome {
+  let mut token : String? = None
+  let mut as_json = false
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    if arg == "--json" {
+      as_json = true
+      i += 1
+    } else if arg.has_prefix("-") {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unknown flag: " + arg + "\n" + usage_text(),
+      }
+    } else if token is None {
+      token = Some(arg)
+      i += 1
+    } else {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unexpected positional argument: " + arg + "\n" + usage_text(),
+      }
+    }
+  }
+  let tok = match token {
+    Some(t) => t
+    None =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Missing SD-JWT input\n" + usage_text(),
+      }
+  }
+  let report = @sdjwt.audit_token(tok[:]) catch {
+    err =>
+      return { exit_code: 1, stdout: "", stderr: "Error: " + err.to_string(), }
+  }
+  if as_json {
+    { exit_code: 0, stdout: report.to_json().stringify(indent=2), stderr: "", }
+  } else {
+    let sb = StringBuilder()
+    sb.write_string("Format: " + report.format + "\n")
+    sb.write_string("Issuer alg: " + report.issuer_alg + "\n")
+    match report.issuer_typ {
+      Some(t) => sb.write_string("Issuer typ: " + t + "\n")
+      None => ()
+    }
+    sb.write_string("Hash alg (_sd_alg): " + report.sd_alg.name() + "\n")
+    sb.write_string(
+      "Disclosures: " +
+      report.disclosed_count.to_string() +
+      " disclosed / " +
+      report.total_embedded_digests.to_string() +
+      " embedded\n",
+    )
+    sb.write_string("Key Binding: " + report.has_key_binding.to_string() + "\n")
+    sb.write_string("Processed Payload:\n")
+    sb.write_string(Json::object(report.processed_payload).stringify(indent=2))
+    { exit_code: 0, stdout: sb.to_string(), stderr: "", }
+  }
+}
+
+///|
+fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
+  let mut token : String? = None
+  let mut strict = false
+  let mut as_json = false
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    if arg == "--strict" {
+      strict = true
+      i += 1
+    } else if arg == "--json" {
+      as_json = true
+      i += 1
+    } else if arg.has_prefix("-") {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unknown flag: " + arg + "\n" + usage_text(),
+      }
+    } else if token is None {
+      token = Some(arg)
+      i += 1
+    } else {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unexpected positional argument: " + arg + "\n" + usage_text(),
+      }
+    }
+  }
+  let tok = match token {
+    Some(t) => t
+    None =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Missing SD-JWT input\n" + usage_text(),
+      }
+  }
+  let report = @sdjwt.audit_token(tok[:]) catch {
+    err =>
+      return { exit_code: 1, stdout: "", stderr: "Error: " + err.to_string(), }
+  }
+  let failed = report.has_errors() || (strict && report.has_warnings())
+  let code = if failed { 1 } else { 0 }
+  if as_json {
+    {
+      exit_code: code,
+      stdout: report.to_json().stringify(indent=2),
+      stderr: "",
+    }
+  } else {
+    let sb = StringBuilder()
+    sb.write_string(
+      "Audit summary: " +
+      (if failed { "FAILED" } else { "PASS" }) +
+      " (" +
+      report.findings.length().to_string() +
+      " findings)\n",
+    )
+    for f in report.findings {
+      sb.write_string(
+        "- [" + f.severity.label() + "] " + f.code + ": " + f.message + "\n",
+      )
+    }
+    { exit_code: code, stdout: sb.to_string(), stderr: "", }
+  }
+}
+
+///|
+fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
+  let mut token : String? = None
+  let mut issuer_jwk_str : String? = None
+  let mut holder_jwk_str : String? = None
+  let mut require_kb = false
+  let mut expected_aud : String? = None
+  let mut expected_nonce : String? = None
+  let mut expected_typ : String? = None
+  let mut now : Int64? = None
+  let mut kb_max_age : Int64? = None
+  let required_claims : Array[String] = []
+  let mut as_json = false
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    if arg == "--require-kb" {
+      require_kb = true
+      i += 1
+    } else if arg == "--json" {
+      as_json = true
+      i += 1
+    } else if arg == "--issuer-jwk" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          issuer_jwk_str = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--holder-jwk" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          holder_jwk_str = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--aud" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          expected_aud = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--nonce" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          expected_nonce = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--typ" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          expected_typ = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--now" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          match parse_int64_str(v) {
+            Some(n) => now = Some(n)
+            None =>
+              return {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Invalid integer for --now: " + v + "\n",
+              }
+          }
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--kb-max-age" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          match parse_int64_str(v) {
+            Some(n) => kb_max_age = Some(n)
+            None =>
+              return {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Invalid integer for --kb-max-age: " + v + "\n",
+              }
+          }
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--require-claim" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          required_claims.push(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg.has_prefix("-") {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unknown flag: " + arg + "\n" + usage_text(),
+      }
+    } else if token is None {
+      token = Some(arg)
+      i += 1
+    } else {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unexpected argument: " + arg + "\n" + usage_text(),
+      }
+    }
+  }
+  let tok = match token {
+    Some(t) => t
+    None =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Missing SD-JWT input\n" + usage_text(),
+      }
+  }
+  let jwk_raw = match issuer_jwk_str {
+    Some(s) => s
+    None =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Missing required --issuer-jwk\n" + usage_text(),
+      }
+  }
+  let issuer_jwk = @jws.PublicJwk::parse(jwk_raw[:]) catch {
+    err =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid --issuer-jwk: " + err.to_string(),
+      }
+  }
+  let issuer_verifier = @jws.JwkVerifier::new(issuer_jwk)
+  let holder_verifier : &@jws.Verifier? = match holder_jwk_str {
+    Some(raw) => {
+      let hk = @jws.PublicJwk::parse(raw[:]) catch {
+        err =>
+          return {
+            exit_code: 2,
+            stdout: "",
+            stderr: "Invalid --holder-jwk: " + err.to_string(),
+          }
+      }
+      Some(@jws.JwkVerifier::new(hk))
+    }
+    None => None
+  }
+  let policy : @sdjwt.VerificationPolicy = {
+    ..@sdjwt.VerificationPolicy::default(),
+    require_key_binding: require_kb,
+    expected_aud,
+    expected_nonce,
+    expected_typ,
+    now,
+    kb_max_age_seconds: kb_max_age,
+    required_claims,
+  }
+  let trimmed = tok.trim()
+  let verified = try {
+    if trimmed.has_prefix("{") {
+      @sdjwt.verify_jws_json_presentation(
+        trimmed,
+        issuer_verifier,
+        policy~,
+        holder_verifier?,
+      )
+    } else {
+      @sdjwt.verify_presentation(
+        trimmed,
+        issuer_verifier,
+        policy~,
+        holder_verifier?,
+      )
+    }
+  } catch {
+    err =>
+      return {
+        exit_code: 1,
+        stdout: "",
+        stderr: "Verification failed: " + err.to_string(),
+      }
+  }
+  if as_json {
+    let out = Json::object({
+      "valid": Json::boolean(true),
+      "issuer_alg": Json::string(verified.issuer_alg),
+      "sd_alg": Json::string(verified.sd_alg.name()),
+      "key_binding_verified": Json::boolean(verified.key_binding_verified),
+      "disclosed_count": Json::number(verified.disclosed_count.to_double()),
+      "processed_payload": Json::object(verified.processed_payload),
+    })
+    { exit_code: 0, stdout: out.stringify(indent=2), stderr: "", }
+  } else {
+    {
+      exit_code: 0,
+      stdout: Json::object(verified.processed_payload).stringify(indent=2),
+      stderr: "",
+    }
+  }
+}
+
+///|
+fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
+  let mut claims_str : String? = None
+  let mut issuer_jwk_str : String? = None
+  let mut holder_jwk_str : String? = None
+  let mut disclose_csv = ""
+  let mut decoys = 0
+  let mut alg_opt : String? = None
+  let mut hash_str = "sha-256"
+  let mut typ_opt : String? = None
+  let mut seed_opt : String? = None
+  let mut as_json = false
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    if arg == "--json" {
+      as_json = true
+      i += 1
+    } else if arg == "--claims" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          claims_str = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--issuer-jwk" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          issuer_jwk_str = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--holder-jwk" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          holder_jwk_str = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--disclose" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          disclose_csv = v
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--decoys" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          match parse_int64_str(v) {
+            Some(n) if n >= 0L => decoys = n.to_int()
+            _ =>
+              return {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Invalid non-negative integer for --decoys: " + v + "\n",
+              }
+          }
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--alg" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          alg_opt = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--hash" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          hash_str = v
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--typ" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          typ_opt = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--seed" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          seed_opt = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unknown flag: " + arg + "\n" + usage_text(),
+      }
+    }
+  }
+  let claims_raw = match claims_str {
+    Some(c) => c
+    None =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Missing required --claims\n" + usage_text(),
+      }
+  }
+  let issuer_raw = match issuer_jwk_str {
+    Some(s) => s
+    None =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Missing required --issuer-jwk\n" + usage_text(),
+      }
+  }
+  let claims_json = @json.parse(claims_raw[:], reject_duplicate_keys=true) catch {
+    err =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid --claims JSON: " + err.to_string(),
+      }
+  }
+  let claims_map = match claims_json {
+    Object(m) => m
+    _ =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "--claims must be a JSON object",
+      }
+  }
+  let priv_jwk = @jws.PrivateJwk::parse(issuer_raw[:]) catch {
+    err =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid --issuer-jwk: " + err.to_string(),
+      }
+  }
+  let signer = @jws.JwkSigner::new(priv_jwk, alg?=alg_opt) catch {
+    err =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid --alg / --issuer-jwk: " + err.to_string(),
+      }
+  }
+  let holder_jwk : @jws.PublicJwk? = match holder_jwk_str {
+    Some(raw) => {
+      let hk = @jws.PublicJwk::parse(raw[:]) catch {
+        err =>
+          return {
+            exit_code: 2,
+            stdout: "",
+            stderr: "Invalid --holder-jwk: " + err.to_string(),
+          }
+      }
+      Some(hk)
+    }
+    None => None
+  }
+  let hash_alg = @sdjwt.HashAlg::from_name(hash_str) catch {
+    err =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid --hash: " + err.to_string(),
+      }
+  }
+  let frame = @sdjwt.ClaimFrame::from_paths(parse_csv(disclose_csv), decoys~) catch {
+    err =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid --disclose: " + err.to_string(),
+      }
+  }
+  let salt_source : @sdjwt.SaltSource = match seed_opt {
+    Some(s) => @sdjwt.Seeded(s)
+    None => @sdjwt.Random
+  }
+  let issued = @sdjwt.issue_sd_jwt(
+    claims_map,
+    frame,
+    signer,
+    hash_alg~,
+    holder_jwk?,
+    typ?=typ_opt,
+    salt_source~,
+  ) catch {
+    err =>
+      return {
+        exit_code: 1,
+        stdout: "",
+        stderr: "Issue failed: " + err.to_string(),
+      }
+  }
+  if as_json {
+    let out = Json::object({
+      "sd_jwt": Json::string(issued.compact),
+      "disclosures_count": Json::number(issued.disclosures.length().to_double()),
+      "sd_alg": Json::string(issued.sd_alg.name()),
+    })
+    { exit_code: 0, stdout: out.stringify(indent=2), stderr: "", }
+  } else {
+    { exit_code: 0, stdout: issued.compact, stderr: "", }
+  }
+}
+
+///|
+fn cmd_present(args : ArrayView[String]) -> CliOutcome {
+  let mut token : String? = None
+  let mut select_csv = ""
+  let mut holder_jwk_str : String? = None
+  let mut aud_opt : String? = None
+  let mut nonce_opt : String? = None
+  let mut iat_opt : Int64? = None
+  let mut alg_opt : String? = None
+  let mut as_json = false
+  let mut i = 1
+  while i < args.length() {
+    let arg = args[i]
+    if arg == "--json" {
+      as_json = true
+      i += 1
+    } else if arg == "--select" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          select_csv = v
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--holder-jwk" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          holder_jwk_str = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--aud" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          aud_opt = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--nonce" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          nonce_opt = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--iat" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          match parse_int64_str(v) {
+            Some(n) => iat_opt = Some(n)
+            None =>
+              return {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Invalid integer for --iat: " + v + "\n",
+              }
+          }
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--alg" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          alg_opt = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg.has_prefix("-") {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unknown flag: " + arg + "\n" + usage_text(),
+      }
+    } else if token is None {
+      token = Some(arg)
+      i += 1
+    } else {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unexpected argument: " + arg + "\n" + usage_text(),
+      }
+    }
+  }
+  let tok = match token {
+    Some(t) => t
+    None =>
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Missing SD-JWT input\n" + usage_text(),
+      }
+  }
+  let cred = @sdjwt.HolderCredential::from_unverified(tok[:]) catch {
+    err =>
+      return {
+        exit_code: 1,
+        stdout: "",
+        stderr: "Invalid credential: " + err.to_string(),
+      }
+  }
+  let kb_req : @sdjwt.KeyBindingRequest? = match holder_jwk_str {
+    None => None
+    Some(raw) => {
+      let priv_jwk = @jws.PrivateJwk::parse(raw[:]) catch {
+        err =>
+          return {
+            exit_code: 2,
+            stdout: "",
+            stderr: "Invalid --holder-jwk: " + err.to_string(),
+          }
+      }
+      let signer = @jws.JwkSigner::new(priv_jwk, alg?=alg_opt) catch {
+        err =>
+          return {
+            exit_code: 2,
+            stdout: "",
+            stderr: "Invalid --holder-jwk / --alg: " + err.to_string(),
+          }
+      }
+      let aud = match aud_opt {
+        Some(a) => a
+        None =>
+          return {
+            exit_code: 2,
+            stdout: "",
+            stderr: "--aud is required when --holder-jwk is supplied",
+          }
+      }
+      let nonce = match nonce_opt {
+        Some(n) => n
+        None =>
+          return {
+            exit_code: 2,
+            stdout: "",
+            stderr: "--nonce is required when --holder-jwk is supplied",
+          }
+      }
+      let iat = iat_opt.unwrap_or((@env.now() / 1000UL).reinterpret_as_int64())
+      Some({ signer, aud, nonce, iat, })
+    }
+  }
+  let out_compact = cred.present(parse_csv(select_csv), key_binding?=kb_req) catch {
+    err =>
+      return {
+        exit_code: 1,
+        stdout: "",
+        stderr: "Present failed: " + err.to_string(),
+      }
+  }
+  if as_json {
+    {
+      exit_code: 0,
+      stdout: Json::object({ "presentation": Json::string(out_compact) }).stringify(
+        indent=2,
+      ),
+      stderr: "",
+    }
+  } else {
+    { exit_code: 0, stdout: out_compact, stderr: "", }
+  }
+}
+
+///|
+#cfg(target="js")
+let command_index : Int32 = 2
+
+///|
+#cfg(not(target="js"))
+let command_index : Int32 = 1
+
+///|
+pub fn run_cli_args(args : ArrayView[String]) -> CliOutcome {
+  if args.is_empty() {
+    return { exit_code: 2, stdout: "", stderr: usage_text(), }
+  }
+  match args[0] {
+    "-h" | "--help" | "help" =>
+      { exit_code: 0, stdout: usage_text(), stderr: "", }
+    "inspect" => cmd_inspect(args)
+    "audit" => cmd_audit(args)
+    "verify" => cmd_verify(args)
+    "issue" => cmd_issue(args)
+    "present" => cmd_present(args)
+    other =>
+      {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unknown subcommand: " + other + "\n" + usage_text(),
+      }
+  }
+}
+
+///|
+fn main {
+  let raw = @env.args()
+  let cli_args : ArrayView[String] = if raw.length() > command_index {
+    raw[command_index:]
+  } else {
+    [][:]
+  }
+  let outcome = run_cli_args(cli_args)
+  if !outcome.stdout.is_empty() {
+    println(outcome.stdout)
+  }
+  if !outcome.stderr.is_empty() {
+    eprintln(outcome.stderr)
+  }
+  if outcome.exit_code != 0 {
+    @env.exit(outcome.exit_code)
+  }
+}

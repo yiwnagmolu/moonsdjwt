@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub fn audit_token(StringView, signature_index? : Int32, max_depth? : Int32) -> AuditReport raise SdJwtError
+
 pub fn compute_presentation_sd_hash(HashAlg, String, Array[Disclosure]) -> String
 
 pub fn issue_sd_jwt(Map[String, @json.Json], ClaimFrame, &@jws.Signer, hash_alg? : HashAlg, emit_sd_alg? : Bool, holder_jwk? : @jws.PublicJwk, typ? : String, salt_source? : SaltSource) -> IssuedSdJwt raise SdJwtError
@@ -62,6 +64,46 @@ pub fn SdJwtError::to_string(Self) -> String
 pub impl Show for SdJwtError
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct AuditFinding {
+  severity : AuditSeverity
+  code : String
+  message : String
+}
+pub fn AuditFinding::equal(Self, Self) -> Bool
+pub fn AuditFinding::not_equal(Self, Self) -> Bool
+pub fn AuditFinding::to_json(Self) -> @json.Json
+pub fn AuditFinding::to_repr(Self) -> @debug.Repr
+
+pub struct AuditReport {
+  format : String
+  issuer_alg : String
+  issuer_typ : String?
+  sd_alg : HashAlg
+  has_key_binding : Bool
+  kb_sd_hash_valid : Bool?
+  disclosed_count : Int32
+  total_embedded_digests : Int32
+  undisclosed_or_decoy_count : Int32
+  processed_payload : Map[String, @json.Json]
+  disclosures : Array[DisclosedClaimEntry]
+  findings : Array[AuditFinding]
+}
+pub fn AuditReport::has_errors(Self) -> Bool
+pub fn AuditReport::has_warnings(Self) -> Bool
+pub fn AuditReport::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AuditSeverity {
+  Error
+  Warning
+  Info
+}
+pub fn AuditSeverity::equal(Self, Self) -> Bool
+pub fn AuditSeverity::label(Self) -> String
+pub fn AuditSeverity::not_equal(Self, Self) -> Bool
+pub fn AuditSeverity::to_repr(Self) -> @debug.Repr
+
 pub(all) struct ClaimFrame {
   conceal : Map[String, Bool]
   nested_objects : Map[String, ClaimFrame]
