@@ -25,7 +25,8 @@
 - **Section 9 安全加固与离线审计器**
   - 严格执行无填充 RFC 4648 Base64url 解码（拒绝 `=`、`+`、`/`、空白、非零尾随填充位与错位长度）。
   - 严格拒绝 `alg: "none"`、算法混淆、嵌套 `_sd_alg`、重复密钥名（`reject_duplicate_keys=true`）、保留字段名（`_sd` / `...`）覆盖、重复摘要、未引用 Disclosure 注入及超深递归结构（`max_depth` 防护）。
-  - 提供离线结构审计器 `audit_token` 与命令行工具 `moonsdjwt inspect / audit / verify / issue / present`。
+  - 支持 CLI 紧凑格式与 Section 8 Flattened / General JWS JSON Serialization 互相转换输出，以及 `--issuer-jwk` / `--holder-jwk` 直接传入 JWKS 密钥集。
+  - 提供离线结构审计器 `audit_token` 与命令行工具 `moonsdjwt inspect / audit / verify / issue / present / --version`。
 
 ---
 
@@ -152,27 +153,30 @@ if report.has_errors() {
 ## `moonsdjwt` 命令行工具
 
 ```bash
-# 查看帮助
+# 查看帮助与版本
 moon run cmd/main -- --help
+moon run cmd/main -- --version
 
-# 1. 签发 SD-JWT
+# 1. 签发 SD-JWT（支持 compact / flattened / general 三种输出格式）
 moon run cmd/main -- issue \
   --claims '{"iss":"https://issuer.example","given_name":"Alice","secret":"hidden"}' \
   --disclose given_name,secret \
   --decoys 2 \
   --issuer-jwk '{"kty":"EC","crv":"P-256","d":"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE"}' \
   --holder-jwk '{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}' \
-  --typ dc+sd-jwt
+  --typ dc+sd-jwt \
+  --format compact
 
-# 2. Holder 最小披露 + 生成 kb+jwt
-moon run cmd/main -- present "<SD-JWT>" \
+# 2. Holder 最小披露 + 生成 kb+jwt（支持从紧凑或 JWS JSON 凭证读取并导出 flattened/general JSON）
+moon run cmd/main -- present "<SD-JWT-OR-JSON>" \
   --select given_name \
   --holder-jwk '{"kty":"OKP","crv":"Ed25519","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A"}' \
   --aud https://rp.example \
   --nonce req-1 \
-  --iat 1735000100
+  --iat 1735000100 \
+  --format general
 
-# 3. Verifier 校验（返回非零退出码 1 表示密码校验或策略拒绝）
+# 3. Verifier 校验（--issuer-jwk 支持单枚 Public JWK 或 {"keys":[...]} JWKS；退出码 1 表示验证拒绝）
 moon run cmd/main -- verify "<SD-JWT+KB>" \
   --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
   --require-kb --aud https://rp.example --nonce req-1 --json
@@ -217,7 +221,18 @@ moon test --target js
 
 # Node.js <-> MoonBit (JS & wasm-gc) 双向 OpenSSL 差分测试
 node tests/differential_node_test.mjs
+
+# 性能基准对比与冒烟测试（详见 benchmarks/README.md 与 CHANGELOG.md）
+node benchmarks/bench_sdjwt.mjs --baseline v0.1.0 --samples 5 --out benchmarks/v0.1.1-local.json
+node benchmarks/bench_sdjwt.mjs --smoke
 ```
+
+---
+
+## 版本历史与性能基准
+
+- 更新日志：[CHANGELOG.md](CHANGELOG.md)
+- 性能基准方法与实测数据：[benchmarks/README.md](benchmarks/README.md)
 
 ---
 

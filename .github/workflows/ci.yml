@@ -24,6 +24,9 @@ jobs:
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
+      - name: Record MoonBit toolchain version
+        run: moon version --all
+
       - name: Typecheck & strict warnings check (-d)
         run: moon check -d --target ${{ matrix.target }}
 
@@ -44,3 +47,8 @@ jobs:
           else
             node tests/differential_node_test.mjs moonrun "_build/${{ matrix.target }}/release/build/cmd/main/main.wasm"
           fi
+
+      - name: Run benchmark smoke suite
+        env:
+          MOON_TARGET: ${{ matrix.target }}
+        run: node benchmarks/bench_sdjwt.mjs --smoke
