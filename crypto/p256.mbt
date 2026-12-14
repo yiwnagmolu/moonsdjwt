@@ -25,7 +25,7 @@ fn bigint_from_be(b : BytesView) -> @bigint.BigInt {
 ///|
 fn bigint_to_be(v : @bigint.BigInt, len : Int32) -> Bytes {
   let mask = @bigint.BigInt::from_int(0xff)
-  let buf = @buffer.Buffer(size_hint=len)
+  let buf = @buffer.Buffer()
   for i in 0..<len {
     let shift = (len - 1 - i) * 8
     buf.write_byte(((v >> shift) & mask).to_int().to_byte())
@@ -47,7 +47,7 @@ fn bigint_from_le(b : BytesView) -> @bigint.BigInt {
 ///|
 fn bigint_to_le(v : @bigint.BigInt, len : Int32) -> Bytes {
   let mask = @bigint.BigInt::from_int(0xff)
-  let buf = @buffer.Buffer(size_hint=len)
+  let buf = @buffer.Buffer()
   for i in 0..<len {
     let shift = i * 8
     buf.write_byte(((v >> shift) & mask).to_int().to_byte())
@@ -56,34 +56,19 @@ fn bigint_to_le(v : @bigint.BigInt, len : Int32) -> Bytes {
 }
 
 ///|
-let p256_p : @bigint.BigInt = @bigint.BigInt::from_string(
-  "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
-  radix=16,
-)
+let p256_p : @bigint.BigInt = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffN
 
 ///|
-let p256_b : @bigint.BigInt = @bigint.BigInt::from_string(
-  "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
-  radix=16,
-)
+let p256_b : @bigint.BigInt = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bN
 
 ///|
-let p256_n : @bigint.BigInt = @bigint.BigInt::from_string(
-  "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
-  radix=16,
-)
+let p256_n : @bigint.BigInt = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551N
 
 ///|
-let p256_gx : @bigint.BigInt = @bigint.BigInt::from_string(
-  "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
-  radix=16,
-)
+let p256_gx : @bigint.BigInt = 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296N
 
 ///|
-let p256_gy : @bigint.BigInt = @bigint.BigInt::from_string(
-  "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
-  radix=16,
-)
+let p256_gy : @bigint.BigInt = 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5N
 
 ///|
 priv struct P256Point {
@@ -239,7 +224,7 @@ pub fn p256_public_from_private(
 
 ///|
 fn concat_bytes(parts : Array[BytesView]) -> Bytes {
-  let buf = @buffer.Buffer(size_hint=96)
+  let buf = @buffer.Buffer()
   for part in parts {
     buf.write_bytesview(part)
   }

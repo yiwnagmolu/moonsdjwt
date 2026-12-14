@@ -60,7 +60,7 @@ pub fn base64url_encode(data : BytesView) -> String {
   if len == 0 {
     return ""
   }
-  let buf = @buffer.Buffer(size_hint=(len * 4 + 2) / 3)
+  let buf = @buffer.Buffer()
   let mut i = 0
   while i + 3 <= len {
     let b0 = data[i].to_int()
@@ -111,7 +111,7 @@ pub fn base64url_decode(input : StringView) -> Bytes raise CryptoError {
   if rem == 1 {
     raise InvalidBase64Url("invalid base64url length (len % 4 == 1)")
   }
-  let buf = @buffer.Buffer(size_hint=len * 3 / 4)
+  let buf = @buffer.Buffer()
   let mut i = 0
   while i + 4 <= len {
     let v0 = vals[i]

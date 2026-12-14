@@ -90,7 +90,7 @@ fn write_u64_be(buf : @buffer.Buffer, v : UInt64) -> Unit {
 /// Compute the FIPS 180-4 SHA-256 digest (32 bytes).
 pub fn sha256(data : BytesView) -> Bytes {
   let bit_len = data.length().to_uint64() * 8UL
-  let pad_buf = @buffer.Buffer(size_hint=data.length() + 72)
+  let pad_buf = @buffer.Buffer()
   pad_buf.write_bytesview(data)
   pad_buf.write_byte(b'\x80')
   while pad_buf.length() % 64 != 56 {
@@ -147,7 +147,7 @@ pub fn sha256(data : BytesView) -> Bytes {
     h[7] += hh
     off += 64
   }
-  let out = @buffer.Buffer(size_hint=32)
+  let out = @buffer.Buffer()
   for word in h {
     write_u32_be(out, word)
   }
@@ -161,7 +161,7 @@ fn sha512_core(
   out_words : Int32,
 ) -> Bytes {
   let bit_len = data.length().to_uint64() * 8UL
-  let pad_buf = @buffer.Buffer(size_hint=data.length() + 144)
+  let pad_buf = @buffer.Buffer()
   pad_buf.write_bytesview(data)
   pad_buf.write_byte(b'\x80')
   while pad_buf.length() % 128 != 112 {
@@ -217,7 +217,7 @@ fn sha512_core(
     h[7] += hh
     off += 128
   }
-  let out = @buffer.Buffer(size_hint=out_words * 8)
+  let out = @buffer.Buffer()
   for i in 0..<out_words {
     write_u64_be(out, h[i])
   }
@@ -265,11 +265,11 @@ fn hmac_core(
     ipad[i] = (kb ^ 0x36).to_byte()
     opad[i] = (kb ^ 0x5c).to_byte()
   }
-  let inner_buf = @buffer.Buffer(size_hint=block_size + data.length())
+  let inner_buf = @buffer.Buffer()
   inner_buf.write_bytesview(Bytes::from_array(ipad)[:])
   inner_buf.write_bytesview(data)
   let inner_hash = hash_fn(inner_buf.to_bytes()[:])
-  let outer_buf = @buffer.Buffer(size_hint=block_size + inner_hash.length())
+  let outer_buf = @buffer.Buffer()
   outer_buf.write_bytesview(Bytes::from_array(opad)[:])
   outer_buf.write_bytesview(inner_hash[:])
   hash_fn(outer_buf.to_bytes()[:])

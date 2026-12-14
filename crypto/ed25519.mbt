@@ -1,38 +1,20 @@
 ///|
-let ed_p : @bigint.BigInt = @bigint.BigInt::from_string(
-  "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed",
-  radix=16,
-)
+let ed_p : @bigint.BigInt = 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedN
 
 ///|
-let ed_l : @bigint.BigInt = @bigint.BigInt::from_string(
-  "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
-  radix=16,
-)
+let ed_l : @bigint.BigInt = 0x1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3edN
 
 ///|
-let ed_d : @bigint.BigInt = @bigint.BigInt::from_string(
-  "52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3",
-  radix=16,
-)
+let ed_d : @bigint.BigInt = 0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3N
 
 ///|
-let ed_sqrt_m1 : @bigint.BigInt = @bigint.BigInt::from_string(
-  "2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0",
-  radix=16,
-)
+let ed_sqrt_m1 : @bigint.BigInt = 0x2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0N
 
 ///|
-let ed_bx : @bigint.BigInt = @bigint.BigInt::from_string(
-  "216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a",
-  radix=16,
-)
+let ed_bx : @bigint.BigInt = 0x216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51aN
 
 ///|
-let ed_by : @bigint.BigInt = @bigint.BigInt::from_string(
-  "6666666666666666666666666666666666666666666666666666666666666658",
-  radix=16,
-)
+let ed_by : @bigint.BigInt = 0x6666666666666666666666666666666666666666666666666666666666666658N
 
 ///|
 priv struct EdPoint {
