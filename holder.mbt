@@ -1,0 +1,402 @@
+///|
+/// Parameters for signing an RFC 9901 Section 4.3 Key Binding JWT (`kb+jwt`).
+pub(all) struct KeyBindingRequest {
+  signer : &@jws.Signer
+  aud : String
+  nonce : String
+  iat : Int64
+}
+
+///|
+/// A disclosed claim indexed by its canonical JSON path and optional parent
+/// Disclosure digest (to resolve RFC 9901 §7.2 recursive disclosure dependencies).
+pub(all) struct DisclosedClaimEntry {
+  path : String
+  digest : String
+  parent_digest : String?
+  disclosure : Disclosure
+}
+
+///|
+/// Holder's parsed and indexed SD-JWT credential ready for minimal-claim
+/// presentation (`present`).
+pub struct HolderCredential {
+  issuer_jwt : String
+  sd_alg : HashAlg
+  processed_payload : Map[String, Json]
+  entries : Array[DisclosedClaimEntry]
+}
+
+///|
+priv struct IndexState {
+  disc_map : Map[String, Disclosure]
+  seen_digests : Map[String, Bool]
+  used_digests : Map[String, Bool]
+  entries : Array[DisclosedClaimEntry]
+  max_depth : Int32
+}
+
+///|
+fn index_json(
+  state : IndexState,
+  value : Json,
+  path : String,
+  parent_digest : String?,
+  depth : Int32,
+) -> Json raise SdJwtError {
+  if depth > state.max_depth {
+    raise MaxDepthExceeded(depth)
+  }
+  match value {
+    Object(obj) =>
+      Json::object(index_object(state, obj, path, parent_digest, depth))
+    Array(arr) =>
+      Json::array(index_array(state, arr, path, parent_digest, depth))
+    _ => value
+  }
+}
+
+///|
+fn index_object(
+  state : IndexState,
+  obj : Map[String, Json],
+  path : String,
+  parent_digest : String?,
+  depth : Int32,
+) -> Map[String, Json] raise SdJwtError {
+  if depth > state.max_depth {
+    raise MaxDepthExceeded(depth)
+  }
+  if depth > 0 && obj.contains("_sd_alg") {
+    raise NestedSdAlg
+  }
+  if obj.contains("...") {
+    raise ReservedClaimName("...")
+  }
+  let out : Map[String, Json] = Map([])
+  for k, v in obj {
+    if k == "_sd" || (depth == 0 && k == "_sd_alg") {
+      continue
+    }
+    let child_path = if path.is_empty() { k } else { path + "." + k }
+    out[k] = index_json(state, v, child_path, parent_digest, depth + 1)
+  }
+  match obj.get("_sd") {
+    None => ()
+    Some(Array(items)) =>
+      for item in items {
+        let digest = match item {
+          String(d) => d
+          _ =>
+            raise InvalidSdArray("every item in '_sd' array must be a string")
+        }
+        if state.seen_digests.contains(digest) {
+          raise DuplicateDigest(digest)
+        }
+        state.seen_digests[digest] = true
+        match state.disc_map.get(digest) {
+          None => ()
+          Some(disc) => {
+            let name = match disc.claim_name {
+              Some(n) => n
+              None =>
+                raise InvalidDisclosureFormat(
+                  "2-element array disclosure cannot satisfy object property '_sd'",
+                )
+            }
+            if name == "_sd" || name == "..." {
+              raise ReservedClaimName(name)
+            }
+            if name == "_sd_alg" {
+              raise NestedSdAlg
+            }
+            if out.contains(name) {
+              raise DuplicateClaimName(name)
+            }
+            state.used_digests[digest] = true
+            let child_path = if path.is_empty() {
+              name
+            } else {
+              path + "." + name
+            }
+            state.entries.push({
+              path: child_path,
+              digest,
+              parent_digest,
+              disclosure: disc,
+            })
+            out[name] = index_json(
+              state,
+              disc.claim_value,
+              child_path,
+              Some(digest),
+              depth + 1,
+            )
+          }
+        }
+      }
+    Some(_) =>
+      raise InvalidSdArray("'_sd' claim must be an array of digest strings")
+  }
+  out
+}
+
+///|
+fn index_array(
+  state : IndexState,
+  arr : Array[Json],
+  path : String,
+  parent_digest : String?,
+  depth : Int32,
+) -> Array[Json] raise SdJwtError {
+  if depth > state.max_depth {
+    raise MaxDepthExceeded(depth)
+  }
+  let out : Array[Json] = []
+  for idx, elem in arr {
+    let elem_path = path + "[" + idx.to_string() + "]"
+    match elem {
+      Object(m) if m.contains("...") => {
+        if m.length() != 1 {
+          raise InvalidDotsObject(
+            "array digest object with '...' must not have any other keys",
+          )
+        }
+        let digest = match m.get("...") {
+          Some(String(d)) => d
+          _ => raise InvalidDotsObject("value of '...' must be a digest string")
+        }
+        if state.seen_digests.contains(digest) {
+          raise DuplicateDigest(digest)
+        }
+        state.seen_digests[digest] = true
+        match state.disc_map.get(digest) {
+          None => ()
+          Some(disc) => {
+            match disc.claim_name {
+              Some(_) =>
+                raise InvalidDisclosureFormat(
+                  "3-element property disclosure cannot satisfy array '...'",
+                )
+              None => ()
+            }
+            state.used_digests[digest] = true
+            state.entries.push({
+              path: elem_path,
+              digest,
+              parent_digest,
+              disclosure: disc,
+            })
+            out.push(
+              index_json(
+                state,
+                disc.claim_value,
+                elem_path,
+                Some(digest),
+                depth + 1,
+              ),
+            )
+          }
+        }
+      }
+      _ =>
+        out.push(index_json(state, elem, elem_path, parent_digest, depth + 1))
+    }
+  }
+  out
+}
+
+///|
+fn build_holder_credential(
+  pres : SdJwtPresentation,
+  issuer_jws : @jws.CompactJws,
+  max_depth : Int32,
+) -> HolderCredential raise SdJwtError {
+  let sd_alg = match issuer_jws.payload.get("_sd_alg") {
+    None => HashAlg::Sha256
+    Some(String(name)) => HashAlg::from_name(name)
+    Some(_) => raise UnsupportedHashAlg("_sd_alg claim must be a string")
+  }
+  let disc_map : Map[String, Disclosure] = Map([])
+  for d in pres.disclosures {
+    let dig = d.digest(sd_alg)
+    if disc_map.contains(dig) {
+      raise DuplicateDigest(dig)
+    }
+    disc_map[dig] = d
+  }
+  let state : IndexState = {
+    disc_map,
+    seen_digests: Map([]),
+    used_digests: Map([]),
+    entries: [],
+    max_depth,
+  }
+  let processed_payload = index_object(state, issuer_jws.payload, "", None, 0)
+  if state.used_digests.length() != pres.disclosures.length() {
+    for d in pres.disclosures {
+      let dig = d.digest(sd_alg)
+      if !state.used_digests.contains(dig) {
+        raise UnreferencedDisclosure(dig)
+      }
+    }
+  }
+  {
+    issuer_jwt: pres.issuer_jwt,
+    sd_alg,
+    processed_payload,
+    entries: state.entries,
+  }
+}
+
+///|
+/// Receive and verify an SD-JWT credential as a Holder per RFC 9901 Section 7.2.
+///
+/// Enforces the normative §7.2 rule: if the received token is already an
+/// `SD-JWT+KB` (carries a Key Binding JWT), it MUST be rejected with
+/// `UnexpectedKeyBinding`.
+pub fn HolderCredential::receive(
+  compact : StringView,
+  issuer_verifier : &@jws.Verifier,
+  policy~ : VerificationPolicy = VerificationPolicy::default(),
+) -> HolderCredential raise SdJwtError {
+  let pres = parse_compact_presentation(compact)
+  if pres.kb_jwt is Some(_) {
+    raise UnexpectedKeyBinding
+  }
+  let _ = verify_sd_jwt_presentation(pres, issuer_verifier, policy~)
+  let issuer_jws = @jws.parse_compact_jws(pres.issuer_jwt[:]) catch {
+    err => raise map_jws_error(err)
+  }
+  build_holder_credential(pres, issuer_jws, policy.max_depth)
+}
+
+///|
+/// Parse an SD-JWT into a `HolderCredential` without verifying the Issuer
+/// signature (useful when signature was already verified upstream or in CLI
+/// `present` workflows without the issuer key). Still rejects `SD-JWT+KB` and
+/// validates the entire Disclosure digest tree.
+pub fn HolderCredential::from_unverified(
+  compact : StringView,
+  max_depth~ : Int32 = 32,
+) -> HolderCredential raise SdJwtError {
+  let pres = parse_compact_presentation(compact)
+  if pres.kb_jwt is Some(_) {
+    raise UnexpectedKeyBinding
+  }
+  let issuer_jws = @jws.parse_compact_jws(pres.issuer_jwt[:]) catch {
+    err => raise map_jws_error(err)
+  }
+  build_holder_credential(pres, issuer_jws, max_depth)
+}
+
+///|
+/// List all selectively disclosable claim paths inside this credential.
+pub fn HolderCredential::disclosed_paths(
+  self : HolderCredential,
+) -> Array[String] {
+  self.entries.map(fn(e) { e.path })
+}
+
+///|
+fn entry_matches_selector(entry_path : String, selector : String) -> Bool {
+  if selector == "*" {
+    return true
+  }
+  if selector.has_suffix(".*") {
+    let prefix = selector.clamped_view(start=0, end=selector.length() - 2)
+    return entry_path.has_prefix(prefix.to_owned() + ".")
+  }
+  if selector.has_suffix("[*]") {
+    let prefix = selector.clamped_view(start=0, end=selector.length() - 3)
+    return entry_path.has_prefix(prefix.to_owned() + "[")
+  }
+  entry_path == selector
+}
+
+///|
+/// Select Disclosures matching `selected_paths` AND automatically include any
+/// ancestor Disclosures required by RFC 9901 §7.2 Step 2b (for recursive
+/// disclosures).
+pub fn HolderCredential::select_disclosures(
+  self : HolderCredential,
+  selected_paths : Array[String],
+) -> Array[Disclosure] raise SdJwtError {
+  let by_digest : Map[String, DisclosedClaimEntry] = Map([])
+  for entry in self.entries {
+    by_digest[entry.digest] = entry
+  }
+  let needed_digests : Map[String, Bool] = Map([])
+  for sel in selected_paths {
+    if sel.is_empty() {
+      raise InvalidClaimPath("empty selector in selected_paths")
+    }
+    let mut matched = false
+    for entry in self.entries {
+      if entry_matches_selector(entry.path, sel) {
+        matched = true
+        let mut cur : DisclosedClaimEntry? = Some(entry)
+        while cur is Some(e) {
+          needed_digests[e.digest] = true
+          cur = match e.parent_digest {
+            Some(pd) => by_digest.get(pd)
+            None => None
+          }
+        }
+      }
+    }
+    if !matched {
+      raise InvalidClaimPath("no disclosure matches path selector: " + sel)
+    }
+  }
+  // Emit in credential discovery order (parent-before-child) without duplicates.
+  let out : Array[Disclosure] = []
+  for entry in self.entries {
+    if needed_digests.contains(entry.digest) {
+      out.push(entry.disclosure)
+    }
+  }
+  out
+}
+
+///|
+/// Create a minimal-disclosure SD-JWT (or SD-JWT+KB when `key_binding` is
+/// supplied) revealing only the claims matching `selected_paths` and their
+/// required recursive ancestors.
+pub fn HolderCredential::present(
+  self : HolderCredential,
+  selected_paths : Array[String],
+  key_binding? : KeyBindingRequest,
+) -> String raise SdJwtError {
+  let selected = self.select_disclosures(selected_paths)
+  let kb_jwt : String? = match key_binding {
+    None => None
+    Some(kb_req) => {
+      let sd_hash = compute_presentation_sd_hash(
+        self.sd_alg,
+        self.issuer_jwt,
+        selected,
+      )
+      let kb_payload : Map[String, Json] = {
+        "iat": Json::number(kb_req.iat.to_double()),
+        "aud": Json::string(kb_req.aud),
+        "nonce": Json::string(kb_req.nonce),
+        "sd_hash": Json::string(sd_hash),
+      }
+      let signed = @jws.sign_compact_jws(
+        kb_payload,
+        kb_req.signer,
+        typ="kb+jwt",
+      ) catch {
+        err => raise map_jws_error(err)
+      }
+      Some(signed)
+    }
+  }
+  let pres : SdJwtPresentation = {
+    issuer_jwt: self.issuer_jwt,
+    disclosures: selected,
+    kb_jwt,
+  }
+  pres.to_compact()
+}
