@@ -1,0 +1,228 @@
+# moonsdjwt
+
+[![CI](https://github.com/yiwnagmolu/moonsdjwt/actions/workflows/ci.yml/badge.svg)](https://github.com/yiwnagmolu/moonsdjwt/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
+> **IETF RFC 9901 Selective Disclosure for JSON Web Tokens (`SD-JWT`, `SD-JWT+KB`, Section 8 JWS JSON Serialization) in pure MoonBit — zero third-party module dependencies, cross-target (`wasm-gc` / `wasm` / `js`) portable, verified against official RFC 9901 test vectors and Node.js/OpenSSL.**
+
+`moonsdjwt` 是首个严格遵循 **IETF RFC 9901** 标准的纯 MoonBit 选择性披露 JWT（SD-JWT）协议栈。不依赖任何外部 FFI 或第三方 `mooncakes` 依赖包（仅使用 `moonbitlang/core`），完整覆盖签发（Issuer）、持有者裁剪与密钥绑定（Holder / `kb+jwt`）、多模式验证（Verifier / Compact & JWS JSON Serialization）以及离线安全审计（Section 9 Auditor）与命令行工具 `moonsdjwt`。
+
+---
+
+## 核心特性
+
+- **零外部依赖 · 全目标可移植**
+  - `moon.mod` 零第三方依赖，内建纯 MoonBit 密码学原语包 `yiwnagmolu/moonsdjwt/crypto` 与 JWS 抽象包 `yiwnagmolu/moonsdjwt/jws`。
+  - 通过 `moon check -d`（0 警告）和全量测试，同时支持 `wasm-gc`、`wasm` 与 `js` 后端，可直接嵌入浏览端 Wallet、Wasmtime/Cloudflare Workers、Node.js 或边缘设备验证器。
+- **完整 IETF RFC 9901 协议覆盖**
+  - **Compact Serialization**（`<Issuer-JWT>~<Disclosure 1>~...~[<KB-JWT>]`）与 **Section 8 Flattened / General JWS JSON Serialization**（严格校验仅 `signatures[0].header` 可携带 `disclosures` / `kb_jwt`）。
+  - **全形态 Disclosure 建模**：扁平对象属性、嵌套子对象（Structured）、递归披露（Recursive）、数组元素（`{"...": "<digest>"}`）以及混淆诱饵摘要（Decoy Digests），`_sd` 数组按字典序排序。
+  - **全量 `_sd_alg` 摘要家族**：原生支持 `sha-256`、`sha-384`、`sha-512`；Disclosure 哈希严格对接收到的原始 Base64url ASCII 字节串计算，保留原文抗正则化差异。
+  - **Holder Key Binding（Section 4.3 & Section 7.2 / 7.3）**：自动追踪并附带递归父级 Disclosure，支持 `cnf.jwk` / `aud` / `nonce` / `iat` / `kb_max_age_seconds` / `sd_hash` 强校验；Holder 接收凭证时严格拒绝含 KB-JWT 的 `SD-JWT+KB`。
+- **原语齐全 · 可扩展接口**
+  - 原生 JWK / JWS 支持 **ES256**（NIST P-256 + RFC 6979 确定性签名）、**EdDSA**（Ed25519 RFC 8032）、**HS256 / HS384 / HS512**（HMAC-SHA2）。
+  - 开放式 `pub(open) trait Signer` / `pub(open) trait Verifier`（以及 `FnSigner` / `FnVerifier` / `JwksVerifier` 适配器），可零改动接入 WebCrypto、KMS、HSM 或 Passkey/WebAuthn 后端。
+- **Section 9 安全加固与离线审计器**
+  - 严格执行无填充 RFC 4648 Base64url 解码（拒绝 `=`、`+`、`/`、空白、非零尾随填充位与错位长度）。
+  - 严格拒绝 `alg: "none"`、算法混淆、嵌套 `_sd_alg`、重复密钥名（`reject_duplicate_keys=true`）、保留字段名（`_sd` / `...`）覆盖、重复摘要、未引用 Disclosure 注入及超深递归结构（`max_depth` 防护）。
+  - 提供离线结构审计器 `audit_token` 与命令行工具 `moonsdjwt inspect / audit / verify / issue / present`。
+
+---
+
+## 包结构
+
+| 包名 | 职责 | 主要导出能力 |
+| --- | --- | --- |
+| `yiwnagmolu/moonsdjwt` | RFC 9901 核心协议 | `ClaimFrame`、`issue_sd_jwt`、`HolderCredential`、`verify_presentation`、`verify_jws_json_presentation`、`audit_token`、`SdJwtPresentation`、`SdJwtJsonSerialization` |
+| `yiwnagmolu/moonsdjwt/jws` | JWK / JWS 与签名扩展抽象 | `Signer`、`Verifier`、`PrivateJwk`、`PublicJwk`、`JwkSigner`、`JwkVerifier`、`JwksVerifier`、`FnSigner`、`FnVerifier`、`extract_cnf_jwk` |
+| `yiwnagmolu/moonsdjwt/crypto` | 纯 MoonBit 密码原语 | `base64url_encode` / `base64url_decode`、`ct_eq`、`sha256` / `sha384` / `sha512`、`hmac_sha256` / `384` / `512`、`es256_sign` / `es256_verify`、`ed25519_sign` / `ed25519_verify` |
+| `yiwnagmolu/moonsdjwt/cmd/main` | `moonsdjwt` CLI 可执行入口 | `issue`、`present`、`verify`、`audit`、`inspect` 子命令 |
+
+---
+
+## 安装
+
+在你的 MoonBit 项目 `moon.mod` 中声明依赖（发布至 mooncakes.io 后可通过 `moon add` 安装）：
+
+```bash
+moon add yiwnagmolu/moonsdjwt
+```
+
+在需要调用的包 `moon.pkg` 中导入：
+
+```moonbit
+import {
+  "yiwnagmolu/moonsdjwt" @sdjwt,
+  "yiwnagmolu/moonsdjwt/jws",
+}
+```
+
+---
+
+## 快速上手（MoonBit 库调用）
+
+### 1. Issuer 签发 -> Holder 选择性披露（含 `kb+jwt`）-> Verifier 校验
+
+```moonbit
+fn flow_example() -> Unit raise {
+  let issuer_priv = @jws.PrivateJwk::parse(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}"[:],
+  )
+  let holder_priv = @jws.PrivateJwk::parse(
+    "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\"}"[:],
+  )
+  let iss_signer = @jws.JwkSigner::new(issuer_priv)
+  let iss_verifier = @jws.JwkVerifier::new(issuer_priv.to_public())
+  let hold_signer = @jws.JwkSigner::new(holder_priv)
+
+  let claims : Map[String, Json] = {
+    "iss": Json::string("https://issuer.example"),
+    "sub": Json::string("user-1"),
+    "given_name": Json::string("Alice"),
+    "email": Json::string("alice@example.com"),
+    "age_equal_or_over": Json::object({ "18": Json::boolean(true), "21": Json::boolean(false) }),
+    "nationalities": Json::array([Json::string("DE"), Json::string("FR")]),
+  }
+
+  // 递归声明可选择性披露路径，并加入 2 个诱饵摘要
+  let frame = @sdjwt.ClaimFrame::from_paths(
+    ["given_name", "email", "age_equal_or_over", "age_equal_or_over.18", "nationalities[0]"],
+    decoys=2,
+  )
+
+  // 1) Issuer 签发 SD-JWT
+  let issued = @sdjwt.issue_sd_jwt(
+    claims,
+    frame,
+    iss_signer,
+    hash_alg=@sdjwt.HashAlg::Sha256,
+    holder_jwk=holder_priv.to_public(),
+    typ="dc+sd-jwt",
+  )
+
+  // 2) Holder 接收凭证并最小化呈现（仅披露 age_equal_or_over.18 与 nationalities[0]，自动携带父级 age_equal_or_over）
+  let cred = @sdjwt.HolderCredential::receive(issued.compact[:], iss_verifier)
+  let presentation = cred.present(
+    ["age_equal_or_over.18", "nationalities[0]"],
+    key_binding={
+      signer: hold_signer,
+      aud: "https://rp.example",
+      nonce: "nonce-123",
+      iat: 1735000100L,
+    },
+  )
+
+  // 3) Verifier 验证签发方签名、KB-JWT、受众/随机数绑定并重建已披露 JSON Payload
+  let policy : @sdjwt.VerificationPolicy = {
+    ..@sdjwt.VerificationPolicy::default(),
+    require_key_binding: true,
+    expected_aud: Some("https://rp.example"),
+    expected_nonce: Some("nonce-123"),
+    expected_typ: Some("dc+sd-jwt"),
+  }
+  let verified = @sdjwt.verify_presentation(presentation[:], iss_verifier, policy~)
+  println(Json::object(verified.processed_payload).stringify(indent=2))
+}
+```
+
+### 2. 自定义外部签名器 / 验签器（如 WebCrypto / HSM）
+
+只需实现 `@jws.Signer` 或 `@jws.Verifier` trait，或使用 `@jws.FnSigner::new` / `@jws.FnVerifier::new` 闭包装配器即可接入任意外部密码后端：
+
+```moonbit
+let custom_verifier = @jws.FnVerifier::new(fn(alg, kid, signing_input, sig) {
+  ignore((alg, kid, signing_input, sig))
+  false
+})
+```
+
+### 3. 离线结构审计（RFC 9901 Section 9）
+
+无需持有 Issuer 私钥/公钥，即可检查报文格式、嵌套 `_sd_alg`、重复字段、未引用 Disclosure、`sd_hash` 一致性、`alg: "none"` 及缺少诱饵/持有者绑定等安全告警：
+
+```moonbit
+let report = @sdjwt.audit_token(presentation_or_jws_json[:])
+if report.has_errors() {
+  println(report.to_json().stringify(indent=2))
+}
+```
+
+---
+
+## `moonsdjwt` 命令行工具
+
+```bash
+# 查看帮助
+moon run cmd/main -- --help
+
+# 1. 签发 SD-JWT
+moon run cmd/main -- issue \
+  --claims '{"iss":"https://issuer.example","given_name":"Alice","secret":"hidden"}' \
+  --disclose given_name,secret \
+  --decoys 2 \
+  --issuer-jwk '{"kty":"EC","crv":"P-256","d":"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE"}' \
+  --holder-jwk '{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}' \
+  --typ dc+sd-jwt
+
+# 2. Holder 最小披露 + 生成 kb+jwt
+moon run cmd/main -- present "<SD-JWT>" \
+  --select given_name \
+  --holder-jwk '{"kty":"OKP","crv":"Ed25519","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A"}' \
+  --aud https://rp.example \
+  --nonce req-1 \
+  --iat 1735000100
+
+# 3. Verifier 校验（返回非零退出码 1 表示密码校验或策略拒绝）
+moon run cmd/main -- verify "<SD-JWT+KB>" \
+  --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
+  --require-kb --aud https://rp.example --nonce req-1 --json
+
+# 4. 离线安全审计（--strict 下存在 Warning 也返回退出码 1）
+moon run cmd/main -- audit "<SD-JWT+KB>" --strict --json
+
+# 5. 结构透视
+moon run cmd/main -- inspect "<SD-JWT+KB>" --json
+```
+
+---
+
+## 可运行示例
+
+```bash
+# 场景 1：EUDI 数字身份钱包最小年龄验证（dc+sd-jwt + 递归属性 + ES256）
+moon run examples/eudi_pid --target wasm-gc
+
+# 场景 2：AI Agent / MCP 工具最小权限凭证派生与跨服务重放阻断（EdDSA + SHA-384）
+moon run examples/agent_delegation --target js
+```
+
+---
+
+## 测试与交叉验证
+
+本仓库包含：
+1. 原语单元测试（RFC 4648 Base64url、FIPS 180-4 SHA-256/384/512、RFC 4231 HMAC-SHA2、RFC 6979 P-256 ECDSA、RFC 8032 Ed25519、RFC 7800 JWK/JWS）。
+2. **IETF RFC 9901 官方向量一致性测试**（[`rfc9901_vectors_test.mbt`](rfc9901_vectors_test.mbt)：直接验证 RFC 9901 Section 5.1/5.2、Section 6.1–6.3、Section 8.2 Flattened JSON、Section 8.3 General JSON、Appendix A.3 EUDI PID 与 Appendix A.4 W3C VC v2.0 ES256 签名与披露结果）。
+3. **Node.js / OpenSSL 双向差分测试**（[`tests/differential_node_test.mjs`](tests/differential_node_test.mjs)）：动态生成真实 P-256 / Ed25519 密钥对，在 `sha-256` / `sha-384` / `sha-512` 上完成“MoonBit CLI 签发与呈现 -> Node.js OpenSSL 验签”、“Node.js 签发（含非规范空白 Disclosure）-> MoonBit 验证与审计”以及三类篡改攻击拒绝验证。
+
+```bash
+# 严格零警告检查 + 全量 MoonBit 测试（wasm-gc / wasm / js）
+moon check -d --target wasm-gc
+moon check -d --target wasm
+moon check -d --target js
+
+moon test --target wasm-gc
+moon test --target wasm
+moon test --target js
+
+# Node.js <-> MoonBit (JS & wasm-gc) 双向 OpenSSL 差分测试
+node tests/differential_node_test.mjs
+```
+
+---
+
+## 开源许可与参考规范
+
+- **License**: [Apache-2.0](LICENSE)
+- **Specification**: [IETF RFC 9901 — Selective Disclosure for JSON Web Tokens (SD-JWT)](https://www.rfc-editor.org/rfc/rfc9901)
+- RFC 9901 测试向量测试套件中引用的官方示例 JWT 与测试密钥来源于 IETF RFC 9901 Section 5/6/8 与 Appendix A。

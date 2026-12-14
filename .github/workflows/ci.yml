@@ -1,0 +1,46 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [wasm-gc, wasm, js]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install MoonBit CLI
+        shell: bash
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Typecheck & strict warnings check (-d)
+        run: moon check -d --target ${{ matrix.target }}
+
+      - name: Run unit, RFC 9901 vector, and CLI tests
+        run: moon test --target ${{ matrix.target }}
+
+      - name: Run end-to-end scenario examples
+        run: |
+          moon run examples/eudi_pid --target ${{ matrix.target }}
+          moon run examples/agent_delegation --target ${{ matrix.target }}
+
+      - name: Run Node.js (OpenSSL) differential verification
+        shell: bash
+        run: |
+          moon build --release --target "${{ matrix.target }}" cmd/main
+          if [ "${{ matrix.target }}" = "js" ]; then
+            node tests/differential_node_test.mjs node "_build/js/release/build/cmd/main/main.js"
+          else
+            node tests/differential_node_test.mjs moonrun "_build/${{ matrix.target }}/release/build/cmd/main/main.wasm"
+          fi
