@@ -3,9 +3,15 @@ package "yiwnagmolu/moonsdjwt"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
 }
 
 // Values
+pub fn compute_presentation_sd_hash(HashAlg, String, Array[Disclosure]) -> String
+
+pub fn parse_compact_presentation(StringView) -> SdJwtPresentation raise SdJwtError
+
+pub fn parse_jws_json_serialization(StringView) -> SdJwtJsonSerialization raise SdJwtError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -47,6 +53,72 @@ pub fn SdJwtError::to_string(Self) -> String
 pub impl Show for SdJwtError
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Disclosure {
+  encoded : String
+  salt : String
+  claim_name : String?
+  claim_value : @json.Json
+}
+pub fn Disclosure::digest(Self, HashAlg) -> String
+pub fn Disclosure::equal(Self, Self) -> Bool
+pub fn Disclosure::new_element(salt~ : String, value~ : @json.Json) -> Self
+pub fn Disclosure::new_property(salt~ : String, name~ : String, value~ : @json.Json) -> Self raise SdJwtError
+pub fn Disclosure::not_equal(Self, Self) -> Bool
+pub fn Disclosure::parse(StringView) -> Self raise SdJwtError
+pub fn Disclosure::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HashAlg {
+  Sha256
+  Sha384
+  Sha512
+}
+pub fn HashAlg::equal(Self, Self) -> Bool
+pub fn HashAlg::from_name(String) -> Self raise SdJwtError
+pub fn HashAlg::hash_ascii_b64url(Self, StringView) -> String
+pub fn HashAlg::hash_bytes(Self, BytesView) -> Bytes
+pub fn HashAlg::name(Self) -> String
+pub fn HashAlg::not_equal(Self, Self) -> Bool
+pub fn HashAlg::output(Self, &Logger) -> Unit
+pub fn HashAlg::to_repr(Self) -> @debug.Repr
+pub fn HashAlg::to_string(Self) -> String
+pub impl Show for HashAlg
+
+#derive(Eq, @debug.Debug)
+pub(all) struct JwsSignatureEntry {
+  protected_b64 : String
+  signature_b64 : String
+  header : Map[String, @json.Json]?
+}
+pub fn JwsSignatureEntry::equal(Self, Self) -> Bool
+pub fn JwsSignatureEntry::not_equal(Self, Self) -> Bool
+pub fn JwsSignatureEntry::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SdJwtJsonSerialization {
+  payload_b64 : String
+  signatures : Array[JwsSignatureEntry]
+  disclosures : Array[Disclosure]
+  kb_jwt : String?
+}
+pub fn SdJwtJsonSerialization::equal(Self, Self) -> Bool
+pub fn SdJwtJsonSerialization::not_equal(Self, Self) -> Bool
+pub fn SdJwtJsonSerialization::to_general_jws_json(Self) -> @json.Json
+pub fn SdJwtJsonSerialization::to_presentation(Self, signature_index? : Int32) -> SdJwtPresentation raise SdJwtError
+pub fn SdJwtJsonSerialization::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SdJwtPresentation {
+  issuer_jwt : String
+  disclosures : Array[Disclosure]
+  kb_jwt : String?
+}
+pub fn SdJwtPresentation::equal(Self, Self) -> Bool
+pub fn SdJwtPresentation::not_equal(Self, Self) -> Bool
+pub fn SdJwtPresentation::to_compact(Self) -> String
+pub fn SdJwtPresentation::to_flattened_jws_json(Self, extra_header? : Map[String, @json.Json]) -> @json.Json raise SdJwtError
+pub fn SdJwtPresentation::to_repr(Self) -> @debug.Repr
 
 // Type aliases
 
