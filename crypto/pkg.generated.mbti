@@ -1,0 +1,33 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "yiwnagmolu/moonsdjwt/crypto"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn base64url_decode(StringView) -> Bytes raise CryptoError
+
+pub fn base64url_encode(BytesView) -> String
+
+pub fn ct_eq(BytesView, BytesView) -> Bool
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CryptoError {
+  InvalidBase64Url(String)
+  InvalidKey(String)
+  InvalidSignature(String)
+}
+pub fn CryptoError::equal(Self, Self) -> Bool
+pub fn CryptoError::not_equal(Self, Self) -> Bool
+pub fn CryptoError::output(Self, &Logger) -> Unit
+pub fn CryptoError::to_repr(Self) -> @debug.Repr
+pub fn CryptoError::to_string(Self) -> String
+pub impl Show for CryptoError
+
+// Types and methods
+
+// Type aliases
+
+// Traits
