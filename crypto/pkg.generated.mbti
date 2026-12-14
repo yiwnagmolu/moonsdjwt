@@ -12,11 +12,25 @@ pub fn base64url_encode(BytesView) -> String
 
 pub fn ct_eq(BytesView, BytesView) -> Bool
 
+pub fn ed25519_public_from_seed(BytesView) -> Bytes raise CryptoError
+
+pub fn ed25519_sign(BytesView, BytesView) -> Bytes raise CryptoError
+
+pub fn ed25519_verify(BytesView, BytesView, BytesView) -> Bool
+
+pub fn es256_sign(BytesView, BytesView) -> Bytes raise CryptoError
+
+pub fn es256_verify(BytesView, BytesView, BytesView, BytesView) -> Bool
+
 pub fn hmac_sha256(key~ : BytesView, data~ : BytesView) -> Bytes
 
 pub fn hmac_sha384(key~ : BytesView, data~ : BytesView) -> Bytes
 
 pub fn hmac_sha512(key~ : BytesView, data~ : BytesView) -> Bytes
+
+pub fn p256_is_valid_public(BytesView, BytesView) -> Bool
+
+pub fn p256_public_from_private(BytesView) -> (Bytes, Bytes) raise CryptoError
 
 pub fn sha256(BytesView) -> Bytes
 
