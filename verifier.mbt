@@ -1,0 +1,491 @@
+///|
+/// Verification policy controlling RFC 9901 SD-JWT and Key Binding checks.
+pub(all) struct VerificationPolicy {
+  require_key_binding : Bool
+  verify_optional_kb : Bool
+  expected_aud : String?
+  expected_nonce : String?
+  expected_typ : String?
+  allowed_algs : Array[String]?
+  allowed_hash_algs : Array[HashAlg]?
+  now : Int64?
+  leeway_seconds : Int64
+  kb_max_age_seconds : Int64?
+  required_claims : Array[String]
+  max_depth : Int32
+}
+
+///|
+/// Create a default `VerificationPolicy` with `require_key_binding = false`,
+/// `verify_optional_kb = true`, `leeway_seconds = 0`, and `max_depth = 32`.
+pub fn VerificationPolicy::default() -> VerificationPolicy {
+  {
+    require_key_binding: false,
+    verify_optional_kb: true,
+    expected_aud: None,
+    expected_nonce: None,
+    expected_typ: None,
+    allowed_algs: None,
+    allowed_hash_algs: None,
+    now: None,
+    leeway_seconds: 0L,
+    kb_max_age_seconds: None,
+    required_claims: [],
+    max_depth: 32,
+  }
+}
+
+///|
+/// Result returned after successful RFC 9901 §7.1 / §7.3 verification.
+pub struct VerifiedPresentation {
+  issuer_header : Map[String, Json]
+  issuer_alg : String
+  issuer_typ : String?
+  sd_alg : HashAlg
+  processed_payload : Map[String, Json]
+  disclosed_count : Int32
+  total_embedded_digests : Int32
+  decoy_or_undisclosed_count : Int32
+  kb_header : Map[String, Json]?
+  kb_payload : Map[String, Json]?
+  key_binding_verified : Bool
+  holder_jwk : @jws.PublicJwk?
+}
+
+///|
+priv struct ReconstructState {
+  disc_map : Map[String, Disclosure]
+  seen_digests : Map[String, Bool]
+  used_digests : Map[String, Bool]
+  max_depth : Int32
+}
+
+///|
+fn reconstruct_json(
+  state : ReconstructState,
+  value : Json,
+  depth : Int32,
+) -> Json raise SdJwtError {
+  if depth > state.max_depth {
+    raise MaxDepthExceeded(depth)
+  }
+  match value {
+    Object(obj) => Json::object(reconstruct_object(state, obj, depth))
+    Array(arr) => Json::array(reconstruct_array(state, arr, depth))
+    _ => value
+  }
+}
+
+///|
+fn reconstruct_object(
+  state : ReconstructState,
+  obj : Map[String, Json],
+  depth : Int32,
+) -> Map[String, Json] raise SdJwtError {
+  if depth > state.max_depth {
+    raise MaxDepthExceeded(depth)
+  }
+  if depth > 0 && obj.contains("_sd_alg") {
+    raise NestedSdAlg
+  }
+  if obj.contains("...") {
+    raise ReservedClaimName("...")
+  }
+  let out : Map[String, Json] = Map([])
+  for k, v in obj {
+    if k == "_sd" || (depth == 0 && k == "_sd_alg") {
+      continue
+    }
+    out[k] = reconstruct_json(state, v, depth + 1)
+  }
+  match obj.get("_sd") {
+    None => ()
+    Some(Array(digest_items)) =>
+      for item in digest_items {
+        let digest = match item {
+          String(d) => d
+          _ =>
+            raise InvalidSdArray("every item in '_sd' array must be a string")
+        }
+        if state.seen_digests.contains(digest) {
+          raise DuplicateDigest(digest)
+        }
+        state.seen_digests[digest] = true
+        match state.disc_map.get(digest) {
+          None => ()
+          Some(disc) => {
+            let name = match disc.claim_name {
+              Some(n) => n
+              None =>
+                raise InvalidDisclosureFormat(
+                  "2-element array disclosure cannot satisfy object property '_sd' digest",
+                )
+            }
+            if name == "_sd" || name == "..." {
+              raise ReservedClaimName(name)
+            }
+            if name == "_sd_alg" {
+              raise NestedSdAlg
+            }
+            if out.contains(name) {
+              raise DuplicateClaimName(name)
+            }
+            state.used_digests[digest] = true
+            out[name] = reconstruct_json(state, disc.claim_value, depth + 1)
+          }
+        }
+      }
+    Some(_) =>
+      raise InvalidSdArray("'_sd' claim must be an array of digest strings")
+  }
+  out
+}
+
+///|
+fn reconstruct_array(
+  state : ReconstructState,
+  arr : Array[Json],
+  depth : Int32,
+) -> Array[Json] raise SdJwtError {
+  if depth > state.max_depth {
+    raise MaxDepthExceeded(depth)
+  }
+  let out : Array[Json] = []
+  for elem in arr {
+    match elem {
+      Object(m) if m.contains("...") => {
+        if m.length() != 1 {
+          raise InvalidDotsObject(
+            "array digest object with '...' must not have any other keys",
+          )
+        }
+        let digest = match m.get("...") {
+          Some(String(d)) => d
+          _ => raise InvalidDotsObject("value of '...' must be a digest string")
+        }
+        if state.seen_digests.contains(digest) {
+          raise DuplicateDigest(digest)
+        }
+        state.seen_digests[digest] = true
+        match state.disc_map.get(digest) {
+          None => ()
+          Some(disc) => {
+            match disc.claim_name {
+              Some(_) =>
+                raise InvalidDisclosureFormat(
+                  "3-element property disclosure cannot satisfy array '...' digest",
+                )
+              None => ()
+            }
+            state.used_digests[digest] = true
+            out.push(reconstruct_json(state, disc.claim_value, depth + 1))
+          }
+        }
+      }
+      _ => out.push(reconstruct_json(state, elem, depth + 1))
+    }
+  }
+  out
+}
+
+///|
+fn parse_numeric_epoch(
+  val : Json,
+  claim : String,
+  as_kb~ : Bool,
+) -> Int64 raise SdJwtError {
+  match val {
+    Number(n, ..) => {
+      if !n.is_finite() {
+        if as_kb {
+          raise InvalidKbClaim("KB-JWT '" + claim + "' must be a finite number")
+        } else {
+          raise InvalidJson("JWT '" + claim + "' must be a finite number")
+        }
+      }
+      n.to_int64()
+    }
+    _ =>
+      if as_kb {
+        raise InvalidKbClaim("KB-JWT '" + claim + "' must be a number")
+      } else {
+        raise InvalidJson("JWT '" + claim + "' must be a number")
+      }
+  }
+}
+
+///|
+fn check_temporal_claims(
+  payload : Map[String, Json],
+  policy : VerificationPolicy,
+) -> Unit raise SdJwtError {
+  match policy.now {
+    None => ()
+    Some(now) => {
+      match payload.get("exp") {
+        Some(v) => {
+          let exp = parse_numeric_epoch(v, "exp", as_kb=false)
+          if now >= exp + policy.leeway_seconds {
+            raise TokenExpired(
+              "token expired at " +
+              exp.to_string() +
+              " (now=" +
+              now.to_string() +
+              ")",
+            )
+          }
+        }
+        None => ()
+      }
+      match payload.get("nbf") {
+        Some(v) => {
+          let nbf = parse_numeric_epoch(v, "nbf", as_kb=false)
+          if now + policy.leeway_seconds < nbf {
+            raise TokenNotYetValid(
+              "token not valid before " +
+              nbf.to_string() +
+              " (now=" +
+              now.to_string() +
+              ")",
+            )
+          }
+        }
+        None => ()
+      }
+    }
+  }
+}
+
+///|
+/// Verify an already parsed `SdJwtPresentation` per IETF RFC 9901 §7.1 & §7.3.
+pub fn verify_sd_jwt_presentation(
+  pres : SdJwtPresentation,
+  issuer_verifier : &@jws.Verifier,
+  policy~ : VerificationPolicy = VerificationPolicy::default(),
+  holder_verifier? : &@jws.Verifier,
+) -> VerifiedPresentation raise SdJwtError {
+  // RFC 9901 §7.3 Steps 1-2 & §9.5: policy decision happens before looking at
+  // whether a KB-JWT was supplied.
+  if policy.require_key_binding && pres.kb_jwt is None {
+    raise KeyBindingRequired
+  }
+  let issuer_jws = @jws.verify_compact_jws(
+    pres.issuer_jwt[:],
+    issuer_verifier,
+    allowed_algs?=policy.allowed_algs,
+    expected_typ?=policy.expected_typ,
+  ) catch {
+    err => raise map_jws_error(err)
+  }
+  let sd_alg = match issuer_jws.payload.get("_sd_alg") {
+    None => HashAlg::Sha256
+    Some(String(name)) => HashAlg::from_name(name)
+    Some(_) => raise UnsupportedHashAlg("_sd_alg claim must be a string")
+  }
+  match policy.allowed_hash_algs {
+    Some(allowed) =>
+      if !allowed.contains(sd_alg) {
+        raise UnsupportedHashAlg(
+          "hash algorithm '" + sd_alg.name() + "' disallowed by policy",
+        )
+      }
+    None => ()
+  }
+  let disc_map : Map[String, Disclosure] = Map([])
+  for d in pres.disclosures {
+    let dig = d.digest(sd_alg)
+    if disc_map.contains(dig) {
+      raise DuplicateDigest(dig)
+    }
+    disc_map[dig] = d
+  }
+  let state : ReconstructState = {
+    disc_map,
+    seen_digests: Map([]),
+    used_digests: Map([]),
+    max_depth: policy.max_depth,
+  }
+  let processed_payload = reconstruct_object(state, issuer_jws.payload, 0)
+  // RFC 9901 §7.1 Step 5: every provided disclosure must be referenced.
+  if state.used_digests.length() != pres.disclosures.length() {
+    for d in pres.disclosures {
+      let dig = d.digest(sd_alg)
+      if !state.used_digests.contains(dig) {
+        raise UnreferencedDisclosure(dig)
+      }
+    }
+  }
+  // RFC 9901 §7.1 Step 6 & §9.7: check validity claims on Processed Payload.
+  check_temporal_claims(processed_payload, policy)
+  for req in policy.required_claims {
+    if !processed_payload.contains(req) {
+      raise MissingRequiredClaim(req)
+    }
+  }
+  let holder_jwk = @jws.extract_cnf_jwk(processed_payload) catch {
+    err => raise map_jws_error(err)
+  }
+  let total_embedded = state.seen_digests.length()
+  let disclosed_count = state.used_digests.length()
+  let decoy_or_undisclosed_count = total_embedded - disclosed_count
+  let should_verify_kb = policy.require_key_binding ||
+    (pres.kb_jwt is Some(_) && policy.verify_optional_kb)
+  if should_verify_kb {
+    let kb_str = match pres.kb_jwt {
+      Some(s) => s
+      None => raise KeyBindingRequired
+    }
+    let kb_parsed = @jws.parse_compact_jws(kb_str[:]) catch {
+      err => raise map_jws_error(err)
+    }
+    match kb_parsed.typ {
+      Some("kb+jwt") => ()
+      Some(other) => raise InvalidKbHeaderTyp(other)
+      None => raise InvalidKbHeaderTyp("<missing>")
+    }
+    let hv : &@jws.Verifier = match holder_verifier {
+      Some(custom) => custom
+      None =>
+        match holder_jwk {
+          Some(pub_jwk) => @jws.JwkVerifier::new(pub_jwk)
+          None => raise MissingHolderKey
+        }
+    }
+    let verified_kb = @jws.verify_parsed_jws(
+      kb_parsed,
+      hv,
+      allowed_algs?=policy.allowed_algs,
+      expected_typ="kb+jwt",
+    ) catch {
+      err => raise map_jws_error(err)
+    }
+    // Validate required KB-JWT payload claims per §4.3 & §7.3 Step 5e-g
+    let iat = match verified_kb.payload.get("iat") {
+      Some(v) => parse_numeric_epoch(v, "iat", as_kb=true)
+      None => raise InvalidKbClaim("KB-JWT missing required 'iat' claim")
+    }
+    match policy.now {
+      Some(now) => {
+        if iat > now + policy.leeway_seconds {
+          raise InvalidKbClaim("KB-JWT 'iat' is in the future")
+        }
+        match policy.kb_max_age_seconds {
+          Some(max_age) =>
+            if now - iat > max_age + policy.leeway_seconds {
+              raise TokenExpired("KB-JWT exceeded kb_max_age_seconds")
+            }
+          None => ()
+        }
+      }
+      None => ()
+    }
+    let aud = match verified_kb.payload.get("aud") {
+      Some(String(s)) => s
+      Some(_) => raise InvalidKbClaim("KB-JWT 'aud' MUST be a single string")
+      None => raise InvalidKbClaim("KB-JWT missing required 'aud' claim")
+    }
+    match policy.expected_aud {
+      Some(expected) =>
+        if aud != expected {
+          raise InvalidKbClaim(
+            "KB-JWT 'aud' mismatch: expected '" +
+            expected +
+            "', got '" +
+            aud +
+            "'",
+          )
+        }
+      None => ()
+    }
+    let nonce = match verified_kb.payload.get("nonce") {
+      Some(String(s)) => s
+      Some(_) => raise InvalidKbClaim("KB-JWT 'nonce' MUST be a string")
+      None => raise InvalidKbClaim("KB-JWT missing required 'nonce' claim")
+    }
+    match policy.expected_nonce {
+      Some(expected) =>
+        if nonce != expected {
+          raise InvalidKbClaim(
+            "KB-JWT 'nonce' mismatch: expected '" +
+            expected +
+            "', got '" +
+            nonce +
+            "'",
+          )
+        }
+      None => ()
+    }
+    let got_sd_hash = match verified_kb.payload.get("sd_hash") {
+      Some(String(s)) => s
+      Some(_) => raise InvalidKbClaim("KB-JWT 'sd_hash' MUST be a string")
+      None => raise InvalidKbClaim("KB-JWT missing required 'sd_hash' claim")
+    }
+    let expected_sd_hash = compute_presentation_sd_hash(
+      sd_alg,
+      pres.issuer_jwt,
+      pres.disclosures,
+    )
+    if !@crypto.ct_eq(
+        @utf8.encode(got_sd_hash[:])[:],
+        @utf8.encode(expected_sd_hash[:])[:],
+      ) {
+      raise SdHashMismatch
+    }
+    {
+      issuer_header: issuer_jws.header,
+      issuer_alg: issuer_jws.alg,
+      issuer_typ: issuer_jws.typ,
+      sd_alg,
+      processed_payload,
+      disclosed_count,
+      total_embedded_digests: total_embedded,
+      decoy_or_undisclosed_count,
+      kb_header: Some(verified_kb.header),
+      kb_payload: Some(verified_kb.payload),
+      key_binding_verified: true,
+      holder_jwk,
+    }
+  } else {
+    {
+      issuer_header: issuer_jws.header,
+      issuer_alg: issuer_jws.alg,
+      issuer_typ: issuer_jws.typ,
+      sd_alg,
+      processed_payload,
+      disclosed_count,
+      total_embedded_digests: total_embedded,
+      decoy_or_undisclosed_count,
+      kb_header: None,
+      kb_payload: None,
+      key_binding_verified: false,
+      holder_jwk,
+    }
+  }
+}
+
+///|
+/// Parse and verify a Compact Serialization SD-JWT or SD-JWT+KB string.
+pub fn verify_presentation(
+  compact : StringView,
+  issuer_verifier : &@jws.Verifier,
+  policy~ : VerificationPolicy = VerificationPolicy::default(),
+  holder_verifier? : &@jws.Verifier,
+) -> VerifiedPresentation raise SdJwtError {
+  let pres = parse_compact_presentation(compact)
+  verify_sd_jwt_presentation(pres, issuer_verifier, policy~, holder_verifier?)
+}
+
+///|
+/// Parse and verify an RFC 9901 Section 8 JWS JSON Serialization SD-JWT or
+/// SD-JWT+KB.
+pub fn verify_jws_json_presentation(
+  json_text : StringView,
+  issuer_verifier : &@jws.Verifier,
+  signature_index~ : Int32 = 0,
+  policy~ : VerificationPolicy = VerificationPolicy::default(),
+  holder_verifier? : &@jws.Verifier,
+) -> VerifiedPresentation raise SdJwtError {
+  let parsed = parse_jws_json_serialization(json_text)
+  let pres = parsed.to_presentation(signature_index~)
+  verify_sd_jwt_presentation(pres, issuer_verifier, policy~, holder_verifier?)
+}

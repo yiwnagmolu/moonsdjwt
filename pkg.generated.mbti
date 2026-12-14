@@ -4,6 +4,7 @@ package "yiwnagmolu/moonsdjwt"
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "yiwnagmolu/moonsdjwt/jws",
 }
 
 // Values
@@ -12,6 +13,12 @@ pub fn compute_presentation_sd_hash(HashAlg, String, Array[Disclosure]) -> Strin
 pub fn parse_compact_presentation(StringView) -> SdJwtPresentation raise SdJwtError
 
 pub fn parse_jws_json_serialization(StringView) -> SdJwtJsonSerialization raise SdJwtError
+
+pub fn verify_jws_json_presentation(StringView, &@jws.Verifier, signature_index? : Int32, policy? : VerificationPolicy, holder_verifier? : &@jws.Verifier) -> VerifiedPresentation raise SdJwtError
+
+pub fn verify_presentation(StringView, &@jws.Verifier, policy? : VerificationPolicy, holder_verifier? : &@jws.Verifier) -> VerifiedPresentation raise SdJwtError
+
+pub fn verify_sd_jwt_presentation(SdJwtPresentation, &@jws.Verifier, policy? : VerificationPolicy, holder_verifier? : &@jws.Verifier) -> VerifiedPresentation raise SdJwtError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -119,6 +126,37 @@ pub fn SdJwtPresentation::not_equal(Self, Self) -> Bool
 pub fn SdJwtPresentation::to_compact(Self) -> String
 pub fn SdJwtPresentation::to_flattened_jws_json(Self, extra_header? : Map[String, @json.Json]) -> @json.Json raise SdJwtError
 pub fn SdJwtPresentation::to_repr(Self) -> @debug.Repr
+
+pub(all) struct VerificationPolicy {
+  require_key_binding : Bool
+  verify_optional_kb : Bool
+  expected_aud : String?
+  expected_nonce : String?
+  expected_typ : String?
+  allowed_algs : Array[String]?
+  allowed_hash_algs : Array[HashAlg]?
+  now : Int64?
+  leeway_seconds : Int64
+  kb_max_age_seconds : Int64?
+  required_claims : Array[String]
+  max_depth : Int32
+}
+pub fn VerificationPolicy::default() -> Self
+
+pub struct VerifiedPresentation {
+  issuer_header : Map[String, @json.Json]
+  issuer_alg : String
+  issuer_typ : String?
+  sd_alg : HashAlg
+  processed_payload : Map[String, @json.Json]
+  disclosed_count : Int32
+  total_embedded_digests : Int32
+  decoy_or_undisclosed_count : Int32
+  kb_header : Map[String, @json.Json]?
+  kb_payload : Map[String, @json.Json]?
+  key_binding_verified : Bool
+  holder_jwk : @jws.PublicJwk?
+}
 
 // Type aliases
 
