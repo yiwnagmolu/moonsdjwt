@@ -168,6 +168,7 @@ pub struct HolderCredential {
 pub fn HolderCredential::disclosed_paths(Self) -> Array[String]
 pub fn HolderCredential::from_unverified(StringView, max_depth? : Int32) -> Self raise SdJwtError
 pub fn HolderCredential::present(Self, Array[String], key_binding? : KeyBindingRequest) -> String raise SdJwtError
+pub fn HolderCredential::present_to_presentation(Self, Array[String], key_binding? : KeyBindingRequest) -> SdJwtPresentation raise SdJwtError
 pub fn HolderCredential::receive(StringView, &@jws.Verifier, policy? : VerificationPolicy) -> Self raise SdJwtError
 pub fn HolderCredential::select_disclosures(Self, Array[String]) -> Array[Disclosure] raise SdJwtError
 
@@ -225,6 +226,7 @@ pub fn SdJwtPresentation::equal(Self, Self) -> Bool
 pub fn SdJwtPresentation::not_equal(Self, Self) -> Bool
 pub fn SdJwtPresentation::to_compact(Self) -> String
 pub fn SdJwtPresentation::to_flattened_jws_json(Self, extra_header? : Map[String, @json.Json]) -> @json.Json raise SdJwtError
+pub fn SdJwtPresentation::to_general_jws_json(Self, extra_header? : Map[String, @json.Json]) -> @json.Json raise SdJwtError
 pub fn SdJwtPresentation::to_repr(Self) -> @debug.Repr
 
 pub(all) struct VerificationPolicy {

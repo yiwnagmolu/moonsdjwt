@@ -6,13 +6,97 @@ pub(all) struct CliOutcome {
 }
 
 ///|
+let cli_version : String = "moonsdjwt 0.1.1"
+
+///|
 fn usage_text() -> String {
   "Usage:\n" +
+  "  moonsdjwt --version\n" +
   "  moonsdjwt inspect <sd-jwt-or-json> [--json]\n" +
   "  moonsdjwt audit <sd-jwt-or-json> [--strict] [--json]\n" +
-  "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-json> [--require-kb] [--holder-jwk <jwk-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch>] [--kb-max-age <seconds>] [--require-claim <name>] [--json]\n" +
-  "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--json]\n" +
-  "  moonsdjwt present <sd-jwt> [--select <comma-paths>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--json]\n"
+  "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-or-jwks-json> [--require-kb] [--holder-jwk <jwk-or-jwks-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch>] [--kb-max-age <seconds>] [--require-claim <name>] [--json]\n" +
+  "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--format <compact|flattened|general>] [--json]\n" +
+  "  moonsdjwt present <sd-jwt-or-json> [--select <comma-paths>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--format <compact|flattened|general>] [--json]\n"
+}
+
+///|
+fn parse_verifier_json(
+  raw : String,
+  flag : String,
+) -> Result[&@jws.Verifier, CliOutcome] {
+  let j = @json.parse(raw[:], reject_duplicate_keys=true) catch {
+    err =>
+      return Err({
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid " + flag + " JSON: " + err.to_string(),
+      })
+  }
+  match j {
+    Object(m) if m.contains("keys") => {
+      let jwks = @jws.JwksVerifier::from_json(j) catch {
+        err =>
+          return Err({
+            exit_code: 2,
+            stdout: "",
+            stderr: "Invalid " + flag + " JWKS: " + err.to_string(),
+          })
+      }
+      Ok(jwks)
+    }
+    _ => {
+      let jwk = @jws.PublicJwk::from_json(j) catch {
+        err =>
+          return Err({
+            exit_code: 2,
+            stdout: "",
+            stderr: "Invalid " + flag + ": " + err.to_string(),
+          })
+      }
+      Ok(@jws.JwkVerifier::new(jwk))
+    }
+  }
+}
+
+///|
+fn render_presentation_format(
+  pres : @sdjwt.SdJwtPresentation,
+  format_str : String,
+) -> Result[(String, Json?), CliOutcome] {
+  match format_str {
+    "compact" => Ok((pres.to_compact(), None))
+    "flattened" => {
+      let j = pres.to_flattened_jws_json() catch {
+        err =>
+          return Err({
+            exit_code: 1,
+            stdout: "",
+            stderr: "Flattened JSON serialization failed: " + err.to_string(),
+          })
+      }
+      Ok((j.stringify(indent=2), Some(j)))
+    }
+    "general" => {
+      let j = pres.to_general_jws_json() catch {
+        err =>
+          return Err({
+            exit_code: 1,
+            stdout: "",
+            stderr: "General JSON serialization failed: " + err.to_string(),
+          })
+      }
+      Ok((j.stringify(indent=2), Some(j)))
+    }
+    other =>
+      Err({
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid --format '" +
+        other +
+        "' (expected compact, flattened, or general)\n" +
+        usage_text(),
+      })
+  }
 }
 
 ///|
@@ -230,7 +314,7 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
     } else if arg == "--json" {
       as_json = true
       i += 1
-    } else if arg == "--issuer-jwk" {
+    } else if arg == "--issuer-jwk" || arg == "--issuer-jwks" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
           issuer_jwk_str = Some(v)
@@ -238,7 +322,7 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
         }
         Err(e) => return e
       }
-    } else if arg == "--holder-jwk" {
+    } else if arg == "--holder-jwk" || arg == "--holder-jwks" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
           holder_jwk_str = Some(v)
@@ -345,27 +429,16 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
         stderr: "Missing required --issuer-jwk\n" + usage_text(),
       }
   }
-  let issuer_jwk = @jws.PublicJwk::parse(jwk_raw[:]) catch {
-    err =>
-      return {
-        exit_code: 2,
-        stdout: "",
-        stderr: "Invalid --issuer-jwk: " + err.to_string(),
-      }
+  let issuer_verifier = match parse_verifier_json(jwk_raw, "--issuer-jwk") {
+    Ok(v) => v
+    Err(e) => return e
   }
-  let issuer_verifier = @jws.JwkVerifier::new(issuer_jwk)
   let holder_verifier : &@jws.Verifier? = match holder_jwk_str {
-    Some(raw) => {
-      let hk = @jws.PublicJwk::parse(raw[:]) catch {
-        err =>
-          return {
-            exit_code: 2,
-            stdout: "",
-            stderr: "Invalid --holder-jwk: " + err.to_string(),
-          }
+    Some(raw) =>
+      match parse_verifier_json(raw, "--holder-jwk") {
+        Ok(v) => Some(v)
+        Err(e) => return e
       }
-      Some(@jws.JwkVerifier::new(hk))
-    }
     None => None
   }
   let policy : @sdjwt.VerificationPolicy = {
@@ -433,6 +506,7 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
   let mut hash_str = "sha-256"
   let mut typ_opt : String? = None
   let mut seed_opt : String? = None
+  let mut format_str = "compact"
   let mut as_json = false
   let mut i = 1
   while i < args.length() {
@@ -448,7 +522,7 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
         }
         Err(e) => return e
       }
-    } else if arg == "--issuer-jwk" {
+    } else if arg == "--issuer-jwk" || arg == "--issuer-jwks" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
           issuer_jwk_str = Some(v)
@@ -456,7 +530,7 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
         }
         Err(e) => return e
       }
-    } else if arg == "--holder-jwk" {
+    } else if arg == "--holder-jwk" || arg == "--holder-jwks" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
           holder_jwk_str = Some(v)
@@ -516,6 +590,14 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
           seed_opt = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--format" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          format_str = v
           i = next
         }
         Err(e) => return e
@@ -613,6 +695,18 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
     Some(s) => @sdjwt.Seeded(s)
     None => @sdjwt.Random
   }
+  if format_str != "compact" &&
+    format_str != "flattened" &&
+    format_str != "general" {
+    return {
+      exit_code: 2,
+      stdout: "",
+      stderr: "Invalid --format '" +
+      format_str +
+      "' (expected compact, flattened, or general)\n" +
+      usage_text(),
+    }
+  }
   let issued = @sdjwt.issue_sd_jwt(
     claims_map,
     frame,
@@ -629,15 +723,28 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
         stderr: "Issue failed: " + err.to_string(),
       }
   }
+  let (rendered, json_payload_opt) = match
+    render_presentation_format(issued.to_presentation(), format_str) {
+    Ok(r) => r
+    Err(e) => return e
+  }
   if as_json {
-    let out = Json::object({
-      "sd_jwt": Json::string(issued.compact),
+    let out_obj : Map[String, Json] = {
+      "format": Json::string(format_str),
       "disclosures_count": Json::number(issued.disclosures.length().to_double()),
       "sd_alg": Json::string(issued.sd_alg.name()),
-    })
-    { exit_code: 0, stdout: out.stringify(indent=2), stderr: "", }
+    }
+    match json_payload_opt {
+      Some(j) => out_obj["jws_json"] = j
+      None => out_obj["sd_jwt"] = Json::string(issued.compact)
+    }
+    {
+      exit_code: 0,
+      stdout: Json::object(out_obj).stringify(indent=2),
+      stderr: "",
+    }
   } else {
-    { exit_code: 0, stdout: issued.compact, stderr: "", }
+    { exit_code: 0, stdout: rendered, stderr: "", }
   }
 }
 
@@ -650,6 +757,7 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
   let mut nonce_opt : String? = None
   let mut iat_opt : Int64? = None
   let mut alg_opt : String? = None
+  let mut format_str = "compact"
   let mut as_json = false
   let mut i = 1
   while i < args.length() {
@@ -709,6 +817,14 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
           alg_opt = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if arg == "--format" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          format_str = v
           i = next
         }
         Err(e) => return e
@@ -788,7 +904,22 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
       Some({ signer, aud, nonce, iat, })
     }
   }
-  let out_compact = cred.present(parse_csv(select_csv), key_binding?=kb_req) catch {
+  if format_str != "compact" &&
+    format_str != "flattened" &&
+    format_str != "general" {
+    return {
+      exit_code: 2,
+      stdout: "",
+      stderr: "Invalid --format '" +
+      format_str +
+      "' (expected compact, flattened, or general)\n" +
+      usage_text(),
+    }
+  }
+  let out_pres = cred.present_to_presentation(
+    parse_csv(select_csv),
+    key_binding?=kb_req,
+  ) catch {
     err =>
       return {
         exit_code: 1,
@@ -796,16 +927,26 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
         stderr: "Present failed: " + err.to_string(),
       }
   }
+  let (rendered, json_payload_opt) = match
+    render_presentation_format(out_pres, format_str) {
+    Ok(r) => r
+    Err(e) => return e
+  }
   if as_json {
+    let pres_val = match json_payload_opt {
+      Some(j) => j
+      None => Json::string(rendered)
+    }
     {
       exit_code: 0,
-      stdout: Json::object({ "presentation": Json::string(out_compact) }).stringify(
-        indent=2,
-      ),
+      stdout: Json::object({
+        "format": Json::string(format_str),
+        "presentation": pres_val,
+      }).stringify(indent=2),
       stderr: "",
     }
   } else {
-    { exit_code: 0, stdout: out_compact, stderr: "", }
+    { exit_code: 0, stdout: rendered, stderr: "", }
   }
 }
 
@@ -825,6 +966,8 @@ pub fn run_cli_args(args : ArrayView[String]) -> CliOutcome {
   match args[0] {
     "-h" | "--help" | "help" =>
       { exit_code: 0, stdout: usage_text(), stderr: "", }
+    "-V" | "--version" | "version" =>
+      { exit_code: 0, stdout: cli_version, stderr: "", }
     "inspect" => cmd_inspect(args)
     "audit" => cmd_audit(args)
     "verify" => cmd_verify(args)

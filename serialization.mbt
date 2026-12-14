@@ -329,15 +329,10 @@ pub fn SdJwtJsonSerialization::to_presentation(
 }
 
 ///|
-/// Convert an `SdJwtPresentation` into RFC 9901 Section 8.2 Flattened JWS JSON
-/// Serialization.
-pub fn SdJwtPresentation::to_flattened_jws_json(
-  self : SdJwtPresentation,
-  extra_header? : Map[String, Json],
-) -> Json raise SdJwtError {
-  let parsed = @jws.parse_compact_jws(self.issuer_jwt[:]) catch {
-    err => raise map_jws_error(err)
-  }
+fn build_sd_json_header(
+  pres : SdJwtPresentation,
+  extra_header : Map[String, Json]?,
+) -> Map[String, Json] {
   let hdr : Map[String, Json] = Map([])
   match extra_header {
     Some(extra) =>
@@ -347,14 +342,28 @@ pub fn SdJwtPresentation::to_flattened_jws_json(
     None => ()
   }
   let disc_arr : Array[Json] = []
-  for d in self.disclosures {
+  for d in pres.disclosures {
     disc_arr.push(Json::string(d.encoded))
   }
   hdr["disclosures"] = Json::array(disc_arr)
-  match self.kb_jwt {
+  match pres.kb_jwt {
     Some(kb) => hdr["kb_jwt"] = Json::string(kb)
     None => ()
   }
+  hdr
+}
+
+///|
+/// Convert an `SdJwtPresentation` into RFC 9901 Section 8.2 Flattened JWS JSON
+/// Serialization.
+pub fn SdJwtPresentation::to_flattened_jws_json(
+  self : SdJwtPresentation,
+  extra_header? : Map[String, Json],
+) -> Json raise SdJwtError {
+  let parsed = @jws.parse_compact_jws(self.issuer_jwt[:]) catch {
+    err => raise map_jws_error(err)
+  }
+  let hdr = build_sd_json_header(self, extra_header)
   let root : Map[String, Json] = {
     "payload": Json::string(parsed.raw_payload),
     "protected": Json::string(parsed.raw_protected),
@@ -362,6 +371,28 @@ pub fn SdJwtPresentation::to_flattened_jws_json(
     "header": Json::object(hdr),
   }
   Json::object(root)
+}
+
+///|
+/// Convert an `SdJwtPresentation` into a single-signature RFC 9901 Section 8.3
+/// General JWS JSON Serialization.
+pub fn SdJwtPresentation::to_general_jws_json(
+  self : SdJwtPresentation,
+  extra_header? : Map[String, Json],
+) -> Json raise SdJwtError {
+  let parsed = @jws.parse_compact_jws(self.issuer_jwt[:]) catch {
+    err => raise map_jws_error(err)
+  }
+  let hdr = build_sd_json_header(self, extra_header)
+  let sig_entry : Map[String, Json] = {
+    "protected": Json::string(parsed.raw_protected),
+    "signature": Json::string(parsed.raw_signature),
+    "header": Json::object(hdr),
+  }
+  Json::object({
+    "payload": Json::string(parsed.raw_payload),
+    "signatures": Json::array([Json::object(sig_entry)]),
+  })
 }
 
 ///|

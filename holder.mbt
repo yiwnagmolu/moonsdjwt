@@ -250,20 +250,34 @@ fn build_holder_credential(
 }
 
 ///|
-/// Receive and verify an SD-JWT credential as a Holder per RFC 9901 Section 7.2.
+fn parse_holder_input_presentation(
+  input : StringView,
+) -> SdJwtPresentation raise SdJwtError {
+  let trimmed = input.trim()
+  let pres = if trimmed.has_prefix("{") {
+    parse_jws_json_serialization(trimmed).to_presentation()
+  } else {
+    parse_compact_presentation(trimmed)
+  }
+  if pres.kb_jwt is Some(_) {
+    raise UnexpectedKeyBinding
+  }
+  pres
+}
+
+///|
+/// Receive and verify an SD-JWT credential (Compact or Section 8 JWS JSON
+/// Serialization) as a Holder per RFC 9901 Section 7.2.
 ///
 /// Enforces the normative §7.2 rule: if the received token is already an
 /// `SD-JWT+KB` (carries a Key Binding JWT), it MUST be rejected with
 /// `UnexpectedKeyBinding`.
 pub fn HolderCredential::receive(
-  compact : StringView,
+  input : StringView,
   issuer_verifier : &@jws.Verifier,
   policy~ : VerificationPolicy = VerificationPolicy::default(),
 ) -> HolderCredential raise SdJwtError {
-  let pres = parse_compact_presentation(compact)
-  if pres.kb_jwt is Some(_) {
-    raise UnexpectedKeyBinding
-  }
+  let pres = parse_holder_input_presentation(input)
   let _ = verify_sd_jwt_presentation(pres, issuer_verifier, policy~)
   let issuer_jws = @jws.parse_compact_jws(pres.issuer_jwt[:]) catch {
     err => raise map_jws_error(err)
@@ -272,18 +286,14 @@ pub fn HolderCredential::receive(
 }
 
 ///|
-/// Parse an SD-JWT into a `HolderCredential` without verifying the Issuer
-/// signature (useful when signature was already verified upstream or in CLI
-/// `present` workflows without the issuer key). Still rejects `SD-JWT+KB` and
-/// validates the entire Disclosure digest tree.
+/// Parse an SD-JWT credential (Compact or Section 8 JWS JSON Serialization)
+/// into a `HolderCredential` without verifying the Issuer signature. Still
+/// rejects `SD-JWT+KB` and validates the entire Disclosure digest tree.
 pub fn HolderCredential::from_unverified(
-  compact : StringView,
+  input : StringView,
   max_depth~ : Int32 = 32,
 ) -> HolderCredential raise SdJwtError {
-  let pres = parse_compact_presentation(compact)
-  if pres.kb_jwt is Some(_) {
-    raise UnexpectedKeyBinding
-  }
+  let pres = parse_holder_input_presentation(input)
   let issuer_jws = @jws.parse_compact_jws(pres.issuer_jwt[:]) catch {
     err => raise map_jws_error(err)
   }
@@ -360,14 +370,14 @@ pub fn HolderCredential::select_disclosures(
 }
 
 ///|
-/// Create a minimal-disclosure SD-JWT (or SD-JWT+KB when `key_binding` is
-/// supplied) revealing only the claims matching `selected_paths` and their
-/// required recursive ancestors.
-pub fn HolderCredential::present(
+/// Create a minimal-disclosure `SdJwtPresentation` (supporting both Compact and
+/// Section 8 JWS JSON output) revealing only claims matching `selected_paths`
+/// and their required recursive ancestors.
+pub fn HolderCredential::present_to_presentation(
   self : HolderCredential,
   selected_paths : Array[String],
   key_binding? : KeyBindingRequest,
-) -> String raise SdJwtError {
+) -> SdJwtPresentation raise SdJwtError {
   let selected = self.select_disclosures(selected_paths)
   let kb_jwt : String? = match key_binding {
     None => None
@@ -393,10 +403,17 @@ pub fn HolderCredential::present(
       Some(signed)
     }
   }
-  let pres : SdJwtPresentation = {
-    issuer_jwt: self.issuer_jwt,
-    disclosures: selected,
-    kb_jwt,
-  }
-  pres.to_compact()
+  { issuer_jwt: self.issuer_jwt, disclosures: selected, kb_jwt, }
+}
+
+///|
+/// Create a minimal-disclosure SD-JWT (or SD-JWT+KB when `key_binding` is
+/// supplied) in RFC 9901 Compact Serialization revealing only the claims
+/// matching `selected_paths` and their required recursive ancestors.
+pub fn HolderCredential::present(
+  self : HolderCredential,
+  selected_paths : Array[String],
+  key_binding? : KeyBindingRequest,
+) -> String raise SdJwtError {
+  self.present_to_presentation(selected_paths, key_binding?).to_compact()
 }
