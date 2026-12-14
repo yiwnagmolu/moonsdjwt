@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/env",
+  "yiwnagmolu/moonsdjwt" @sdjwt,
+  "yiwnagmolu/moonsdjwt/jws",
+}
+
+pkgtype(kind: "executable")
