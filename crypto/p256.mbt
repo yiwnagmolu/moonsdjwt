@@ -10,33 +10,61 @@ fn mod_pos(x : @bigint.BigInt, m : @bigint.BigInt) -> @bigint.BigInt {
 
 ///|
 fn mod_inv(a : @bigint.BigInt, prime : @bigint.BigInt) -> @bigint.BigInt {
-  mod_pos(a, prime).pow(prime - @bigint.BigInt::from_int(2), modulus=prime)
+  mod_pos(a, prime).pow(prime - 2N, modulus=prime)
 }
 
 ///|
 fn bigint_from_be(b : BytesView) -> @bigint.BigInt {
-  let mut acc = @bigint.BigInt::from_int(0)
-  for i in 0..<b.length() {
+  let mut acc = 0N
+  let len = b.length()
+  let mut i = 0
+  while i + 8 <= len {
+    let w = (b[i].to_uint64() << 56) |
+      (b[i + 1].to_uint64() << 48) |
+      (b[i + 2].to_uint64() << 40) |
+      (b[i + 3].to_uint64() << 32) |
+      (b[i + 4].to_uint64() << 24) |
+      (b[i + 5].to_uint64() << 16) |
+      (b[i + 6].to_uint64() << 8) |
+      b[i + 7].to_uint64()
+    acc = (acc << 64) | @bigint.BigInt::from_uint64(w)
+    i += 8
+  }
+  while i < len {
     acc = (acc << 8) | @bigint.BigInt::from_int(b[i].to_int())
+    i += 1
   }
   acc
 }
 
 ///|
 fn bigint_to_be(v : @bigint.BigInt, len : Int32) -> Bytes {
-  let mask = @bigint.BigInt::from_int(0xff)
-  let buf = @buffer.Buffer()
+  let out = FixedArray::make(len, b'\x00')
   for i in 0..<len {
     let shift = (len - 1 - i) * 8
-    buf.write_byte(((v >> shift) & mask).to_int().to_byte())
+    out[i] = ((v >> shift) & 0xffN).to_int().to_byte()
   }
-  buf.to_bytes()
+  Bytes::from_array(out)
 }
 
 ///|
 fn bigint_from_le(b : BytesView) -> @bigint.BigInt {
-  let mut acc = @bigint.BigInt::from_int(0)
-  let mut i = b.length() - 1
+  let mut acc = 0N
+  let mut i = b.length()
+  while i >= 8 {
+    let base = i - 8
+    let w = (b[base + 7].to_uint64() << 56) |
+      (b[base + 6].to_uint64() << 48) |
+      (b[base + 5].to_uint64() << 40) |
+      (b[base + 4].to_uint64() << 32) |
+      (b[base + 3].to_uint64() << 24) |
+      (b[base + 2].to_uint64() << 16) |
+      (b[base + 1].to_uint64() << 8) |
+      b[base].to_uint64()
+    acc = (acc << 64) | @bigint.BigInt::from_uint64(w)
+    i = base
+  }
+  i -= 1
   while i >= 0 {
     acc = (acc << 8) | @bigint.BigInt::from_int(b[i].to_int())
     i -= 1
@@ -46,13 +74,12 @@ fn bigint_from_le(b : BytesView) -> @bigint.BigInt {
 
 ///|
 fn bigint_to_le(v : @bigint.BigInt, len : Int32) -> Bytes {
-  let mask = @bigint.BigInt::from_int(0xff)
-  let buf = @buffer.Buffer()
+  let out = FixedArray::make(len, b'\x00')
   for i in 0..<len {
     let shift = i * 8
-    buf.write_byte(((v >> shift) & mask).to_int().to_byte())
+    out[i] = ((v >> shift) & 0xffN).to_int().to_byte()
   }
-  buf.to_bytes()
+  Bytes::from_array(out)
 }
 
 ///|
@@ -79,9 +106,7 @@ priv struct P256Point {
 
 ///|
 fn p256_infinity() -> P256Point {
-  let z = @bigint.BigInt::from_int(0)
-  let one = @bigint.BigInt::from_int(1)
-  { x: one, y: one, z, }
+  { x: 1N, y: 1N, z: 0N, }
 }
 
 ///|
@@ -95,24 +120,19 @@ fn p256_double(pt : P256Point) -> P256Point {
     return p256_infinity()
   }
   let p = p256_p
-  let two = @bigint.BigInt::from_int(2)
-  let three = @bigint.BigInt::from_int(3)
-  let four = @bigint.BigInt::from_int(4)
-  let eight = @bigint.BigInt::from_int(8)
   let delta = pt.z * pt.z % p
   let gamma = pt.y * pt.y % p
   let beta = pt.x * gamma % p
   let alpha = mod_pos(
-    three * mod_pos(pt.x - delta, p) * mod_pos(pt.x + delta, p),
+    3N * mod_pos(pt.x - delta, p) * mod_pos(pt.x + delta, p),
     p,
   )
-  let x3 = mod_pos(alpha * alpha - eight * beta, p)
+  let x3 = mod_pos(alpha * alpha - 8N * beta, p)
   let z3 = mod_pos((pt.y + pt.z) * (pt.y + pt.z) - gamma - delta, p)
   let y3 = mod_pos(
-    alpha * mod_pos(four * beta - x3, p) - eight * (gamma * gamma % p),
+    alpha * mod_pos(4N * beta - x3, p) - 8N * (gamma * gamma % p),
     p,
   )
-  ignore(two)
   { x: x3, y: y3, z: z3, }
 }
 
@@ -126,6 +146,30 @@ fn p256_add(p1 : P256Point, p2 : P256Point) -> P256Point {
   }
   let p = p256_p
   let z1z1 = p1.z * p1.z % p
+  // Mixed Jacobian-affine addition fast path when p2.z == 1N.
+  if p2.z == 1N {
+    let u1 = p1.x
+    let u2 = p2.x * z1z1 % p
+    let s1 = p1.y
+    let s2 = p2.y * p1.z % p * z1z1 % p
+    if u1 == u2 {
+      if s1 == s2 {
+        return p256_double(p1)
+      } else {
+        return p256_infinity()
+      }
+    }
+    let h = mod_pos(u2 - u1, p)
+    let two_h = 2N * h % p
+    let i = two_h * two_h % p
+    let j = h * i % p
+    let r = 2N * mod_pos(s2 - s1, p) % p
+    let v = u1 * i % p
+    let x3 = mod_pos(r * r - j - 2N * v, p)
+    let y3 = mod_pos(r * mod_pos(v - x3, p) - 2N * (s1 * j % p), p)
+    let z3 = p1.z * two_h % p
+    return { x: x3, y: y3, z: z3, }
+  }
   let z2z2 = p2.z * p2.z % p
   let u1 = p1.x * z2z2 % p
   let u2 = p2.x * z1z1 % p
@@ -138,30 +182,59 @@ fn p256_add(p1 : P256Point, p2 : P256Point) -> P256Point {
       return p256_infinity()
     }
   }
-  let two = @bigint.BigInt::from_int(2)
   let h = mod_pos(u2 - u1, p)
-  let two_h = two * h % p
+  let two_h = 2N * h % p
   let i = two_h * two_h % p
   let j = h * i % p
-  let r = two * mod_pos(s2 - s1, p) % p
+  let r = 2N * mod_pos(s2 - s1, p) % p
   let v = u1 * i % p
-  let x3 = mod_pos(r * r - j - two * v, p)
-  let y3 = mod_pos(r * mod_pos(v - x3, p) - two * (s1 * j % p), p)
+  let x3 = mod_pos(r * r - j - 2N * v, p)
+  let y3 = mod_pos(r * mod_pos(v - x3, p) - 2N * (s1 * j % p), p)
   let z3 = mod_pos((p1.z + p2.z) * (p1.z + p2.z) - z1z1 - z2z2, p) * h % p
   { x: x3, y: y3, z: z3, }
 }
 
 ///|
 fn p256_scalar_mul(pt : P256Point, k : @bigint.BigInt) -> P256Point {
+  if k <= 0N {
+    return p256_infinity()
+  }
   let mut res = p256_infinity()
-  let mut addend = pt
-  let mut s = k
-  while !s.is_zero() {
-    if !(s & @bigint.BigInt::from_int(1)).is_zero() {
-      res = p256_add(res, addend)
+  let mut i = k.bit_length() - 1
+  while i >= 0 {
+    res = p256_double(res)
+    if !((k >> i) & 1N).is_zero() {
+      res = p256_add(res, pt)
     }
-    addend = p256_double(addend)
-    s = s >> 1
+    i -= 1
+  }
+  res
+}
+
+///|
+fn p256_shamir_mul(
+  p1 : P256Point,
+  u1 : @bigint.BigInt,
+  p2 : P256Point,
+  u2 : @bigint.BigInt,
+) -> P256Point {
+  let p12 = p256_add(p1, p2)
+  let b1_len = u1.bit_length()
+  let b2_len = u2.bit_length()
+  let mut i = (if b1_len > b2_len { b1_len } else { b2_len }) - 1
+  let mut res = p256_infinity()
+  while i >= 0 {
+    res = p256_double(res)
+    let bit1 = !((u1 >> i) & 1N).is_zero()
+    let bit2 = !((u2 >> i) & 1N).is_zero()
+    if bit1 && bit2 {
+      res = p256_add(res, p12)
+    } else if bit1 {
+      res = p256_add(res, p1)
+    } else if bit2 {
+      res = p256_add(res, p2)
+    }
+    i -= 1
   }
   res
 }
@@ -193,8 +266,7 @@ pub fn p256_is_valid_public(x : BytesView, y : BytesView) -> Bool {
     return false
   }
   let lhs = py * py % p256_p
-  let three = @bigint.BigInt::from_int(3)
-  let rhs = mod_pos(px * px % p256_p * px - three * px + p256_b, p256_p)
+  let rhs = mod_pos(px * px % p256_p * px - 3N * px + p256_b, p256_p)
   lhs == rhs
 }
 
@@ -211,11 +283,7 @@ pub fn p256_public_from_private(
   if d_int.compare_int(1) < 0 || d_int >= p256_n {
     raise InvalidKey("P-256 private key scalar out of range [1, n-1]")
   }
-  let g : P256Point = {
-    x: p256_gx,
-    y: p256_gy,
-    z: @bigint.BigInt::from_int(1),
-  }
+  let g : P256Point = { x: p256_gx, y: p256_gy, z: 1N, }
   match p256_to_affine(p256_scalar_mul(g, d_int)) {
     Some((qx, qy)) => (bigint_to_be(qx, 32), bigint_to_be(qy, 32))
     None => raise InvalidKey("derived point at infinity")
@@ -224,11 +292,19 @@ pub fn p256_public_from_private(
 
 ///|
 fn concat_bytes(parts : Array[BytesView]) -> Bytes {
-  let buf = @buffer.Buffer()
+  let mut total = 0
   for part in parts {
-    buf.write_bytesview(part)
+    total += part.length()
   }
-  buf.to_bytes()
+  let out = FixedArray::make(total, b'\x00')
+  let mut pos = 0
+  for part in parts {
+    for i in 0..<part.length() {
+      out[pos + i] = part[i]
+    }
+    pos += part.length()
+  }
+  Bytes::from_array(out)
 }
 
 ///|
@@ -263,11 +339,7 @@ pub fn es256_sign(
     data=concat_bytes([v[:], sep1[:], d, h1_octets[:]])[:],
   )
   v = hmac_sha256(key=k[:], data=v[:])
-  let g : P256Point = {
-    x: p256_gx,
-    y: p256_gy,
-    z: @bigint.BigInt::from_int(1),
-  }
+  let g : P256Point = { x: p256_gx, y: p256_gy, z: 1N, }
   for _attempt in 0..<128 {
     v = hmac_sha256(key=k[:], data=v[:])
     let cand_k = bigint_from_be(v[:])
@@ -316,10 +388,9 @@ pub fn es256_verify(
   let w = mod_inv(s, p256_n)
   let u1 = z * w % p256_n
   let u2 = r * w % p256_n
-  let one = @bigint.BigInt::from_int(1)
-  let g : P256Point = { x: p256_gx, y: p256_gy, z: one, }
-  let q : P256Point = { x: bigint_from_be(x), y: bigint_from_be(y), z: one, }
-  let pt = p256_add(p256_scalar_mul(g, u1), p256_scalar_mul(q, u2))
+  let g : P256Point = { x: p256_gx, y: p256_gy, z: 1N, }
+  let q : P256Point = { x: bigint_from_be(x), y: bigint_from_be(y), z: 1N, }
+  let pt = p256_shamir_mul(g, u1, q, u2)
   match p256_to_affine(pt) {
     Some((rx, _ry)) => rx % p256_n == r
     None => false

@@ -67,91 +67,155 @@ fn read_u64_be(b : BytesView, off : Int32) -> UInt64 {
 }
 
 ///|
-fn write_u32_be(buf : @buffer.Buffer, v : UInt32) -> Unit {
-  buf.write_byte(((v >> 24) & 0xffU).to_byte())
-  buf.write_byte(((v >> 16) & 0xffU).to_byte())
-  buf.write_byte(((v >> 8) & 0xffU).to_byte())
-  buf.write_byte((v & 0xffU).to_byte())
+fn put_u32_be(buf : FixedArray[Byte], off : Int32, v : UInt32) -> Unit {
+  buf[off] = ((v >> 24) & 0xffU).to_byte()
+  buf[off + 1] = ((v >> 16) & 0xffU).to_byte()
+  buf[off + 2] = ((v >> 8) & 0xffU).to_byte()
+  buf[off + 3] = (v & 0xffU).to_byte()
 }
 
 ///|
-fn write_u64_be(buf : @buffer.Buffer, v : UInt64) -> Unit {
-  buf.write_byte(((v >> 56) & 0xffUL).to_byte())
-  buf.write_byte(((v >> 48) & 0xffUL).to_byte())
-  buf.write_byte(((v >> 40) & 0xffUL).to_byte())
-  buf.write_byte(((v >> 32) & 0xffUL).to_byte())
-  buf.write_byte(((v >> 24) & 0xffUL).to_byte())
-  buf.write_byte(((v >> 16) & 0xffUL).to_byte())
-  buf.write_byte(((v >> 8) & 0xffUL).to_byte())
-  buf.write_byte((v & 0xffUL).to_byte())
+fn put_u64_be(buf : FixedArray[Byte], off : Int32, v : UInt64) -> Unit {
+  buf[off] = ((v >> 56) & 0xffUL).to_byte()
+  buf[off + 1] = ((v >> 48) & 0xffUL).to_byte()
+  buf[off + 2] = ((v >> 40) & 0xffUL).to_byte()
+  buf[off + 3] = ((v >> 32) & 0xffUL).to_byte()
+  buf[off + 4] = ((v >> 24) & 0xffUL).to_byte()
+  buf[off + 5] = ((v >> 16) & 0xffUL).to_byte()
+  buf[off + 6] = ((v >> 8) & 0xffUL).to_byte()
+  buf[off + 7] = (v & 0xffUL).to_byte()
+}
+
+///|
+fn sha256_block(
+  h : FixedArray[UInt32],
+  w : FixedArray[UInt32],
+  block : BytesView,
+  off : Int32,
+) -> Unit {
+  for t in 0..<16 {
+    w[t] = read_u32_be(block, off + t * 4)
+  }
+  for t in 16..<64 {
+    let s0 = rotr32(w[t - 15], 7) ^ rotr32(w[t - 15], 18) ^ (w[t - 15] >> 3)
+    let s1 = rotr32(w[t - 2], 17) ^ rotr32(w[t - 2], 19) ^ (w[t - 2] >> 10)
+    w[t] = w[t - 16] + s0 + w[t - 7] + s1
+  }
+  let mut a = h[0]
+  let mut b = h[1]
+  let mut c = h[2]
+  let mut d = h[3]
+  let mut e = h[4]
+  let mut f = h[5]
+  let mut g = h[6]
+  let mut hh = h[7]
+  for t in 0..<64 {
+    let s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
+    let ch = (e & f) ^ ((e ^ 0xffffffffU) & g)
+    let temp1 = hh + s1 + ch + sha256_k[t] + w[t]
+    let s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
+    let maj = (a & b) ^ (a & c) ^ (b & c)
+    let temp2 = s0 + maj
+    hh = g
+    g = f
+    f = e
+    e = d + temp1
+    d = c
+    c = b
+    b = a
+    a = temp1 + temp2
+  }
+  h[0] += a
+  h[1] += b
+  h[2] += c
+  h[3] += d
+  h[4] += e
+  h[5] += f
+  h[6] += g
+  h[7] += hh
 }
 
 ///|
 /// Compute the FIPS 180-4 SHA-256 digest (32 bytes).
 pub fn sha256(data : BytesView) -> Bytes {
-  let bit_len = data.length().to_uint64() * 8UL
-  let pad_buf = @buffer.Buffer()
-  pad_buf.write_bytesview(data)
-  pad_buf.write_byte(b'\x80')
-  while pad_buf.length() % 64 != 56 {
-    pad_buf.write_byte(b'\x00')
-  }
-  write_u64_be(pad_buf, bit_len)
-  let padded = pad_buf.to_bytes()
+  let len = data.length()
   let h : FixedArray[UInt32] = [
     0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU, 0x510e527fU, 0x9b05688cU,
     0x1f83d9abU, 0x5be0cd19U,
   ]
   let w = FixedArray::make(64, 0U)
   let mut off = 0
-  while off < padded.length() {
-    for t in 0..<16 {
-      w[t] = read_u32_be(padded[:], off + t * 4)
-    }
-    for t in 16..<64 {
-      let s0 = rotr32(w[t - 15], 7) ^ rotr32(w[t - 15], 18) ^ (w[t - 15] >> 3)
-      let s1 = rotr32(w[t - 2], 17) ^ rotr32(w[t - 2], 19) ^ (w[t - 2] >> 10)
-      w[t] = w[t - 16] + s0 + w[t - 7] + s1
-    }
-    let mut a = h[0]
-    let mut b = h[1]
-    let mut c = h[2]
-    let mut d = h[3]
-    let mut e = h[4]
-    let mut f = h[5]
-    let mut g = h[6]
-    let mut hh = h[7]
-    for t in 0..<64 {
-      let s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
-      let ch = (e & f) ^ ((e ^ 0xffffffffU) & g)
-      let temp1 = hh + s1 + ch + sha256_k[t] + w[t]
-      let s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
-      let maj = (a & b) ^ (a & c) ^ (b & c)
-      let temp2 = s0 + maj
-      hh = g
-      g = f
-      f = e
-      e = d + temp1
-      d = c
-      c = b
-      b = a
-      a = temp1 + temp2
-    }
-    h[0] += a
-    h[1] += b
-    h[2] += c
-    h[3] += d
-    h[4] += e
-    h[5] += f
-    h[6] += g
-    h[7] += hh
+  while off + 64 <= len {
+    sha256_block(h, w, data, off)
     off += 64
   }
-  let out = @buffer.Buffer()
-  for word in h {
-    write_u32_be(out, word)
+  let rem = len - off
+  let tail_len = if rem < 56 { 64 } else { 128 }
+  let tail = FixedArray::make(tail_len, b'\x00')
+  for i in 0..<rem {
+    tail[i] = data[off + i]
   }
-  out.to_bytes()
+  tail[rem] = b'\x80'
+  put_u64_be(tail, tail_len - 8, len.to_uint64() * 8UL)
+  let tail_bytes = Bytes::from_array(tail)
+  sha256_block(h, w, tail_bytes[:], 0)
+  if tail_len == 128 {
+    sha256_block(h, w, tail_bytes[:], 64)
+  }
+  let out = FixedArray::make(32, b'\x00')
+  for i in 0..<8 {
+    put_u32_be(out, i * 4, h[i])
+  }
+  Bytes::from_array(out)
+}
+
+///|
+fn sha512_block(
+  h : FixedArray[UInt64],
+  w : FixedArray[UInt64],
+  block : BytesView,
+  off : Int32,
+) -> Unit {
+  for t in 0..<16 {
+    w[t] = read_u64_be(block, off + t * 8)
+  }
+  for t in 16..<80 {
+    let s0 = rotr64(w[t - 15], 1) ^ rotr64(w[t - 15], 8) ^ (w[t - 15] >> 7)
+    let s1 = rotr64(w[t - 2], 19) ^ rotr64(w[t - 2], 61) ^ (w[t - 2] >> 6)
+    w[t] = w[t - 16] + s0 + w[t - 7] + s1
+  }
+  let mut a = h[0]
+  let mut b = h[1]
+  let mut c = h[2]
+  let mut d = h[3]
+  let mut e = h[4]
+  let mut f = h[5]
+  let mut g = h[6]
+  let mut hh = h[7]
+  for t in 0..<80 {
+    let s1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41)
+    let ch = (e & f) ^ ((e ^ 0xffffffffffffffffUL) & g)
+    let temp1 = hh + s1 + ch + sha512_k[t] + w[t]
+    let s0 = rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39)
+    let maj = (a & b) ^ (a & c) ^ (b & c)
+    let temp2 = s0 + maj
+    hh = g
+    g = f
+    f = e
+    e = d + temp1
+    d = c
+    c = b
+    b = a
+    a = temp1 + temp2
+  }
+  h[0] += a
+  h[1] += b
+  h[2] += c
+  h[3] += d
+  h[4] += e
+  h[5] += f
+  h[6] += g
+  h[7] += hh
 }
 
 ///|
@@ -160,68 +224,33 @@ fn sha512_core(
   init_h : FixedArray[UInt64],
   out_words : Int32,
 ) -> Bytes {
-  let bit_len = data.length().to_uint64() * 8UL
-  let pad_buf = @buffer.Buffer()
-  pad_buf.write_bytesview(data)
-  pad_buf.write_byte(b'\x80')
-  while pad_buf.length() % 128 != 112 {
-    pad_buf.write_byte(b'\x00')
-  }
-  // High 64 bits of 128-bit bit length are 0 for practical byte buffers.
-  write_u64_be(pad_buf, 0UL)
-  write_u64_be(pad_buf, bit_len)
-  let padded = pad_buf.to_bytes()
+  let len = data.length()
   let h = FixedArray::makei(8, fn(i) { init_h[i] })
   let w = FixedArray::make(80, 0UL)
   let mut off = 0
-  while off < padded.length() {
-    for t in 0..<16 {
-      w[t] = read_u64_be(padded[:], off + t * 8)
-    }
-    for t in 16..<80 {
-      let s0 = rotr64(w[t - 15], 1) ^ rotr64(w[t - 15], 8) ^ (w[t - 15] >> 7)
-      let s1 = rotr64(w[t - 2], 19) ^ rotr64(w[t - 2], 61) ^ (w[t - 2] >> 6)
-      w[t] = w[t - 16] + s0 + w[t - 7] + s1
-    }
-    let mut a = h[0]
-    let mut b = h[1]
-    let mut c = h[2]
-    let mut d = h[3]
-    let mut e = h[4]
-    let mut f = h[5]
-    let mut g = h[6]
-    let mut hh = h[7]
-    for t in 0..<80 {
-      let s1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41)
-      let ch = (e & f) ^ ((e ^ 0xffffffffffffffffUL) & g)
-      let temp1 = hh + s1 + ch + sha512_k[t] + w[t]
-      let s0 = rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39)
-      let maj = (a & b) ^ (a & c) ^ (b & c)
-      let temp2 = s0 + maj
-      hh = g
-      g = f
-      f = e
-      e = d + temp1
-      d = c
-      c = b
-      b = a
-      a = temp1 + temp2
-    }
-    h[0] += a
-    h[1] += b
-    h[2] += c
-    h[3] += d
-    h[4] += e
-    h[5] += f
-    h[6] += g
-    h[7] += hh
+  while off + 128 <= len {
+    sha512_block(h, w, data, off)
     off += 128
   }
-  let out = @buffer.Buffer()
-  for i in 0..<out_words {
-    write_u64_be(out, h[i])
+  let rem = len - off
+  let tail_len = if rem < 112 { 128 } else { 256 }
+  let tail = FixedArray::make(tail_len, b'\x00')
+  for i in 0..<rem {
+    tail[i] = data[off + i]
   }
-  out.to_bytes()
+  tail[rem] = b'\x80'
+  // High 64 bits of 128-bit bit length are 0 for practical byte buffers.
+  put_u64_be(tail, tail_len - 8, len.to_uint64() * 8UL)
+  let tail_bytes = Bytes::from_array(tail)
+  sha512_block(h, w, tail_bytes[:], 0)
+  if tail_len == 256 {
+    sha512_block(h, w, tail_bytes[:], 128)
+  }
+  let out = FixedArray::make(out_words * 8, b'\x00')
+  for i in 0..<out_words {
+    put_u64_be(out, i * 8, h[i])
+  }
+  Bytes::from_array(out)
 }
 
 ///|
@@ -258,21 +287,22 @@ fn hmac_core(
   data : BytesView,
 ) -> Bytes {
   let k0 = if key.length() > block_size { hash_fn(key)[:] } else { key }
-  let ipad = FixedArray::make(block_size, b'\x36')
-  let opad = FixedArray::make(block_size, b'\x5c')
+  let inner = FixedArray::make(block_size + data.length(), b'\x36')
   for i in 0..<k0.length() {
-    let kb = k0[i].to_int()
-    ipad[i] = (kb ^ 0x36).to_byte()
-    opad[i] = (kb ^ 0x5c).to_byte()
+    inner[i] = (k0[i].to_int() ^ 0x36).to_byte()
   }
-  let inner_buf = @buffer.Buffer()
-  inner_buf.write_bytesview(Bytes::from_array(ipad)[:])
-  inner_buf.write_bytesview(data)
-  let inner_hash = hash_fn(inner_buf.to_bytes()[:])
-  let outer_buf = @buffer.Buffer()
-  outer_buf.write_bytesview(Bytes::from_array(opad)[:])
-  outer_buf.write_bytesview(inner_hash[:])
-  hash_fn(outer_buf.to_bytes()[:])
+  for i in 0..<data.length() {
+    inner[block_size + i] = data[i]
+  }
+  let inner_hash = hash_fn(Bytes::from_array(inner)[:])
+  let outer = FixedArray::make(block_size + inner_hash.length(), b'\x5c')
+  for i in 0..<k0.length() {
+    outer[i] = (k0[i].to_int() ^ 0x5c).to_byte()
+  }
+  for i in 0..<inner_hash.length() {
+    outer[block_size + i] = inner_hash[i]
+  }
+  hash_fn(Bytes::from_array(outer)[:])
 }
 
 ///|

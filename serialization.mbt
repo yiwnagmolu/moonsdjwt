@@ -16,11 +16,20 @@ pub extend SdJwtPresentation with @debug.Debug::{to_repr}
 
 ///|
 fn is_three_part_compact_jws(token : StringView) -> Bool {
-  let parts : Array[StringView] = token.split(".").collect()
-  parts.length() == 3 &&
-  !parts[0].is_empty() &&
-  !parts[1].is_empty() &&
-  !parts[2].is_empty()
+  let mut dots = 0
+  let mut seg_len = 0
+  for ch in token {
+    if ch == '.' {
+      if seg_len == 0 || dots >= 2 {
+        return false
+      }
+      dots += 1
+      seg_len = 0
+    } else {
+      seg_len += 1
+    }
+  }
+  dots == 2 && seg_len > 0
 }
 
 ///|

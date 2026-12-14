@@ -36,8 +36,7 @@ let b64url_alphabet : FixedArray[Byte] = [
 ]
 
 ///|
-fn b64url_val(ch : Char) -> Int32 {
-  let c = ch.to_int()
+fn b64url_val_code(c : Int32) -> Int32 {
   if c >= 'A'.to_int() && c <= 'Z'.to_int() {
     c - 'A'.to_int()
   } else if c >= 'a'.to_int() && c <= 'z'.to_int() {
@@ -54,38 +53,44 @@ fn b64url_val(ch : Char) -> Int32 {
 }
 
 ///|
+let b64url_decode_lut : FixedArray[Int32] = FixedArray::makei(128, fn(i) {
+  b64url_val_code(i)
+})
+
+///|
 /// Encode bytes using RFC 4648 Section 5 Base64url without `=` padding.
 pub fn base64url_encode(data : BytesView) -> String {
   let len = data.length()
   if len == 0 {
     return ""
   }
-  let buf = @buffer.Buffer()
+  let out = FixedArray::make((len * 4 + 2) / 3, b'\x00')
   let mut i = 0
+  let mut o = 0
   while i + 3 <= len {
     let b0 = data[i].to_int()
     let b1 = data[i + 1].to_int()
     let b2 = data[i + 2].to_int()
     let n = (b0 << 16) | (b1 << 8) | b2
-    buf.write_byte(b64url_alphabet[(n >> 18) & 0x3f])
-    buf.write_byte(b64url_alphabet[(n >> 12) & 0x3f])
-    buf.write_byte(b64url_alphabet[(n >> 6) & 0x3f])
-    buf.write_byte(b64url_alphabet[n & 0x3f])
+    out[o] = b64url_alphabet[(n >> 18) & 0x3f]
+    out[o + 1] = b64url_alphabet[(n >> 12) & 0x3f]
+    out[o + 2] = b64url_alphabet[(n >> 6) & 0x3f]
+    out[o + 3] = b64url_alphabet[n & 0x3f]
     i += 3
+    o += 4
   }
   let rem = len - i
   if rem == 1 {
     let b0 = data[i].to_int()
-    buf.write_byte(b64url_alphabet[b0 >> 2])
-    buf.write_byte(b64url_alphabet[(b0 & 0x03) << 4])
+    out[o] = b64url_alphabet[b0 >> 2]
+    out[o + 1] = b64url_alphabet[(b0 & 0x03) << 4]
   } else if rem == 2 {
     let b0 = data[i].to_int()
     let b1 = data[i + 1].to_int()
-    buf.write_byte(b64url_alphabet[b0 >> 2])
-    buf.write_byte(b64url_alphabet[((b0 & 0x03) << 4) | (b1 >> 4)])
-    buf.write_byte(b64url_alphabet[(b1 & 0x0f) << 2])
+    out[o] = b64url_alphabet[b0 >> 2]
+    out[o + 1] = b64url_alphabet[((b0 & 0x03) << 4) | (b1 >> 4)]
+    out[o + 2] = b64url_alphabet[(b1 & 0x0f) << 2]
   }
-  let out = buf.to_bytes()
   String::from_iter(out.iter().map(fn(b) { b.to_int().unsafe_to_char() }))
 }
 
@@ -95,53 +100,63 @@ pub fn base64url_encode(data : BytesView) -> String {
 /// Rejects padding, whitespace, standard base64 `+`/`/`, lengths congruent to
 /// `1 (mod 4)`, and non-canonical non-zero trailing pad bits.
 pub fn base64url_decode(input : StringView) -> Bytes raise CryptoError {
-  let vals : Array[Int32] = []
+  if input.is_empty() {
+    return b""
+  }
+  let out = FixedArray::make(input.length() * 3 / 4, b'\x00')
+  let mut q0 = 0
+  let mut q1 = 0
+  let mut q2 = 0
+  let mut q_idx = 0
+  let mut char_count = 0
+  let mut o = 0
   for ch in input {
-    let v = b64url_val(ch)
+    let c = ch.to_int()
+    if c < 0 || c >= 128 {
+      raise InvalidBase64Url("illegal base64url character: " + ch.to_string())
+    }
+    let v = b64url_decode_lut[c]
     if v < 0 {
       raise InvalidBase64Url("illegal base64url character: " + ch.to_string())
     }
-    vals.push(v)
+    char_count += 1
+    if q_idx == 0 {
+      q0 = v
+      q_idx = 1
+    } else if q_idx == 1 {
+      q1 = v
+      q_idx = 2
+    } else if q_idx == 2 {
+      q2 = v
+      q_idx = 3
+    } else {
+      let n = (q0 << 18) | (q1 << 12) | (q2 << 6) | v
+      out[o] = ((n >> 16) & 0xff).to_byte()
+      out[o + 1] = ((n >> 8) & 0xff).to_byte()
+      out[o + 2] = (n & 0xff).to_byte()
+      o += 3
+      q_idx = 0
+    }
   }
-  let len = vals.length()
-  if len == 0 {
+  if char_count == 0 {
     return b""
   }
-  let rem = len % 4
-  if rem == 1 {
+  if q_idx == 1 {
     raise InvalidBase64Url("invalid base64url length (len % 4 == 1)")
   }
-  let buf = @buffer.Buffer()
-  let mut i = 0
-  while i + 4 <= len {
-    let v0 = vals[i]
-    let v1 = vals[i + 1]
-    let v2 = vals[i + 2]
-    let v3 = vals[i + 3]
-    let n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3
-    buf.write_byte(((n >> 16) & 0xff).to_byte())
-    buf.write_byte(((n >> 8) & 0xff).to_byte())
-    buf.write_byte((n & 0xff).to_byte())
-    i += 4
-  }
-  if rem == 2 {
-    let v0 = vals[i]
-    let v1 = vals[i + 1]
-    if (v1 & 0x0f) != 0 {
+  if q_idx == 2 {
+    if (q1 & 0x0f) != 0 {
       raise InvalidBase64Url("non-canonical trailing bits in 2-char quantum")
     }
-    buf.write_byte(((v0 << 2) | (v1 >> 4)).to_byte())
-  } else if rem == 3 {
-    let v0 = vals[i]
-    let v1 = vals[i + 1]
-    let v2 = vals[i + 2]
-    if (v2 & 0x03) != 0 {
+    out[o] = ((q0 << 2) | (q1 >> 4)).to_byte()
+  } else if q_idx == 3 {
+    if (q2 & 0x03) != 0 {
       raise InvalidBase64Url("non-canonical trailing bits in 3-char quantum")
     }
-    buf.write_byte(((v0 << 2) | (v1 >> 4)).to_byte())
-    buf.write_byte((((v1 & 0x0f) << 4) | (v2 >> 2)).to_byte())
+    out[o] = ((q0 << 2) | (q1 >> 4)).to_byte()
+    out[o + 1] = (((q1 & 0x0f) << 4) | (q2 >> 2)).to_byte()
   }
-  buf.to_bytes()
+  Bytes::from_array(out)
 }
 
 ///|
