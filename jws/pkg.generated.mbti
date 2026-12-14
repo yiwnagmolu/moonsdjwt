@@ -1,0 +1,139 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "yiwnagmolu/moonsdjwt/jws"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn extract_cnf_jwk(Map[String, @json.Json]) -> PublicJwk? raise JwsError
+
+pub fn parse_compact_jws(StringView) -> CompactJws raise JwsError
+
+pub fn parse_jws_parts(StringView, StringView, StringView) -> CompactJws raise JwsError
+
+pub fn sign_compact_jws(Map[String, @json.Json], &Signer, typ? : String, extra_headers? : Map[String, @json.Json]) -> String raise JwsError
+
+pub fn verify_compact_jws(StringView, &Verifier, allowed_algs? : Array[String], expected_typ? : String) -> CompactJws raise JwsError
+
+pub fn verify_parsed_jws(CompactJws, &Verifier, allowed_algs? : Array[String], expected_typ? : String) -> CompactJws raise JwsError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror JwsError {
+  InvalidJwk(String)
+  MalformedJws(String)
+  InvalidJson(String)
+  InvalidBase64Url(String)
+  AlgorithmNoneForbidden
+  UnsupportedAlg(String)
+  SignatureInvalid(String)
+  KeyTypeMismatch(String)
+}
+pub fn JwsError::equal(Self, Self) -> Bool
+pub fn JwsError::not_equal(Self, Self) -> Bool
+pub fn JwsError::output(Self, &Logger) -> Unit
+pub fn JwsError::to_repr(Self) -> @debug.Repr
+pub fn JwsError::to_string(Self) -> String
+pub impl Show for JwsError
+
+// Types and methods
+pub struct CompactJws {
+  raw_protected : String
+  raw_payload : String
+  raw_signature : String
+  header : Map[String, @json.Json]
+  payload : Map[String, @json.Json]
+  alg : String
+  typ : String?
+  kid : String?
+  signature : Bytes
+}
+pub fn CompactJws::signing_input(Self) -> Bytes
+
+pub struct FnSigner {
+  alg_name : String
+  key_id : String?
+  sign_fn : (BytesView) -> Bytes raise JwsError
+}
+pub fn FnSigner::alg(Self) -> String
+pub fn FnSigner::kid(Self) -> String?
+pub fn FnSigner::new(String, (BytesView) -> Bytes raise JwsError, kid? : String) -> Self raise JwsError
+pub fn FnSigner::sign(Self, BytesView) -> Bytes raise JwsError
+pub impl Signer for FnSigner
+
+pub struct FnVerifier {
+  verify_fn : (String, String?, BytesView, BytesView) -> Bool
+}
+pub fn FnVerifier::new((String, String?, BytesView, BytesView) -> Bool) -> Self
+pub fn FnVerifier::verify(Self, alg~ : String, kid~ : String?, signing_input~ : BytesView, signature~ : BytesView) -> Bool
+pub impl Verifier for FnVerifier
+
+pub struct JwkSigner {
+  key : PrivateJwk
+  alg_name : String
+  key_id : String?
+}
+pub fn JwkSigner::alg(Self) -> String
+pub fn JwkSigner::kid(Self) -> String?
+pub fn JwkSigner::new(PrivateJwk, alg? : String) -> Self raise JwsError
+pub fn JwkSigner::sign(Self, BytesView) -> Bytes raise JwsError
+pub impl Signer for JwkSigner
+
+pub struct JwkVerifier {
+  key : PublicJwk
+  expected_alg : String?
+}
+pub fn JwkVerifier::new(PublicJwk, expected_alg? : String) -> Self
+pub fn JwkVerifier::verify(Self, alg~ : String, kid~ : String?, signing_input~ : BytesView, signature~ : BytesView) -> Bool
+pub impl Verifier for JwkVerifier
+
+pub struct JwksVerifier {
+  keys : Array[PublicJwk]
+}
+pub fn JwksVerifier::from_json(@json.Json) -> Self raise JwsError
+pub fn JwksVerifier::new(Array[PublicJwk]) -> Self
+pub fn JwksVerifier::verify(Self, alg~ : String, kid~ : String?, signing_input~ : BytesView, signature~ : BytesView) -> Bool
+pub impl Verifier for JwksVerifier
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PrivateJwk {
+  EcP256(x~ : Bytes, y~ : Bytes, d~ : Bytes, kid~ : String?)
+  OkpEd25519(x~ : Bytes, d~ : Bytes, kid~ : String?)
+  Oct(k~ : Bytes, kid~ : String?)
+}
+pub fn PrivateJwk::equal(Self, Self) -> Bool
+pub fn PrivateJwk::from_json(@json.Json) -> Self raise JwsError
+pub fn PrivateJwk::not_equal(Self, Self) -> Bool
+pub fn PrivateJwk::parse(StringView) -> Self raise JwsError
+pub fn PrivateJwk::to_json(Self) -> @json.Json
+pub fn PrivateJwk::to_public(Self) -> PublicJwk
+pub fn PrivateJwk::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PublicJwk {
+  EcP256(x~ : Bytes, y~ : Bytes, kid~ : String?)
+  OkpEd25519(x~ : Bytes, kid~ : String?)
+  Oct(k~ : Bytes, kid~ : String?)
+}
+pub fn PublicJwk::equal(Self, Self) -> Bool
+pub fn PublicJwk::from_json(@json.Json) -> Self raise JwsError
+pub fn PublicJwk::kid(Self) -> String?
+pub fn PublicJwk::not_equal(Self, Self) -> Bool
+pub fn PublicJwk::parse(StringView) -> Self raise JwsError
+pub fn PublicJwk::to_json(Self) -> @json.Json
+pub fn PublicJwk::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+
+// Traits
+pub(open) trait Signer {
+  fn alg(Self) -> String
+  fn kid(Self) -> String?
+  fn sign(Self, BytesView) -> Bytes raise JwsError
+}
+
+pub(open) trait Verifier {
+  fn verify(Self, alg~ : String, kid~ : String?, signing_input~ : BytesView, signature~ : BytesView) -> Bool
+}
