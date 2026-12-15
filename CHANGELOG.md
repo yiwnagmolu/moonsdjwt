@@ -2,6 +2,19 @@
 
 每个版本的源码可通过仓库中的 `v<版本号>` 标签查看。
 
+## 0.1.2 · 2026-12-15
+
+### 新增
+
+- **多签名自动识别与索引选择**：根包新增 `verify_auto_presentation`，可自动识别 Compact、Flattened JWS JSON 与 General JWS JSON 序列化，并按 `signature_index` 选择 General JWS JSON 中的目标签名条目。
+- **CLI 多签名与可读摘要增强**：`verify`、`audit`、`inspect` 子命令新增 `--signature-index <n>` 参数；`verify` 接入 `verify_auto_presentation` 支持所有序列化格式与多签名选择；`inspect` 文本输出新增 `Disclosed paths:` 列表以直观展示已披露路径。
+- **性能基准记录**：新增 [benchmarks/v0.1.2-windows.json](benchmarks/v0.1.2-windows.json)，记录 `v0.1.1` 至 `0.1.2` 在 `wasm-gc` 与 `js` target 下的 5 样本端到端对比数据。
+
+### 改进
+
+- **固定基点 Comb 加速与 EGCD 模逆**：在 P-256（`p256_comb_table` / `p256_base_mul`）与 Ed25519（`ed_comb_table` / `ed_base_mul`）中引入 4 齿固定基点 Comb 预计算表、扩展欧几里得模逆 `mod_inv` 及 `UInt64` 肢位扫描，并优化 `ed_add`（`z == 1`）与预计算公钥签名 `ed25519_sign_with_public`；端到端 `es256-issue-24disc` 在 `wasm-gc` 上再降 **11.0%**（`52.9 ms -> 47.1 ms`）、在 `js` 上降 **4.3%**（`100.61 ms -> 96.28 ms`），`es256-present-kb` 在 `wasm-gc` 上降 **8.8%**（`52.95 ms -> 48.3 ms`），`es256-verify-dual` 在 `wasm-gc` 上降 **6.0%**（`53.98 ms -> 50.75 ms`）。
+- **零分配 JWS 解析、摘要与持有方接收路径**：重写单遍零切片 `parse_compact_jws` 与直接拷贝 ASCII 码元的 `compute_presentation_sd_hash`；`SaltGen` 改为惰性求值 Issuer JSON，免除硬件随机数可用时的全量序列化；`HolderCredential::receive` 仅解析一次签发端 JWT 并缓存摘要表；`entry_matches_selector` 减少字符串拼接；`AuditReport::to_json` 改为单遍统计告警计数。
+
 ## 0.1.1 · 2026-12-14
 
 ### 新增

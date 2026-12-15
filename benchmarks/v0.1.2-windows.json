@@ -1,0 +1,236 @@
+{
+  "environment": {
+    "os": "win32 10.0.26100 x64",
+    "cpu_model": "AMD Ryzen 7 5800H with Radeon Graphics         ",
+    "cpu_cores": 16,
+    "node_version": "v24.21.0",
+    "moon_version": "moon 0.1.20261104 (940aa18 2026-11-04) ~\\.moon\\bin\\moon.exe\nmoonc v0.10.20+65efd5b93 (2026-11-05) ~\\.moon\\bin\\moonc.exe\nmoonrun 0.1.20261104 (940aa18 2026-11-04) ~\\.moon\\bin\\moonrun.exe\n\nFeature flags enabled: rr_moon_mod,rr_moon_pkg",
+    "baseline_ref": "v0.1.1",
+    "baseline_sha": "78be51ec28f95168c1f487121ffcc68425e85fda",
+    "candidate_sha": "4d09a8a84e5544370bf2d63fabddff22cf023517",
+    "samples": 5,
+    "measured_at": "2026-12-15T09:26:49.327Z"
+  },
+  "results": [
+    {
+      "case": "es256-issue-24disc",
+      "target": "js",
+      "baseline_ms": [
+        94.7,
+        100.61,
+        99.54,
+        107.01,
+        104.59
+      ],
+      "candidate_ms": [
+        96.77,
+        96,
+        108.93,
+        96.28,
+        95.59
+      ],
+      "baseline_median_ms": 100.61,
+      "candidate_median_ms": 96.28,
+      "speedup": 1.04,
+      "delta_pct": -4.3
+    },
+    {
+      "case": "es256-issue-24disc",
+      "target": "wasm-gc",
+      "baseline_ms": [
+        52.9,
+        54.57,
+        53.48,
+        52.36,
+        50.49
+      ],
+      "candidate_ms": [
+        48.21,
+        48.47,
+        47.1,
+        46.52,
+        46.25
+      ],
+      "baseline_median_ms": 52.9,
+      "candidate_median_ms": 47.1,
+      "speedup": 1.12,
+      "delta_pct": -11
+    },
+    {
+      "case": "es256-present-kb",
+      "target": "js",
+      "baseline_ms": [
+        100.84,
+        101.76,
+        102.75,
+        101.28,
+        99.92
+      ],
+      "candidate_ms": [
+        100.73,
+        101.23,
+        99.17,
+        100.93,
+        100.09
+      ],
+      "baseline_median_ms": 101.28,
+      "candidate_median_ms": 100.73,
+      "speedup": 1.01,
+      "delta_pct": -0.5
+    },
+    {
+      "case": "es256-present-kb",
+      "target": "wasm-gc",
+      "baseline_ms": [
+        51.48,
+        53.37,
+        57.49,
+        52.64,
+        52.95
+      ],
+      "candidate_ms": [
+        48.3,
+        47.97,
+        50.82,
+        48.19,
+        51.55
+      ],
+      "baseline_median_ms": 52.95,
+      "candidate_median_ms": 48.3,
+      "speedup": 1.1,
+      "delta_pct": -8.8
+    },
+    {
+      "case": "es256-verify-dual",
+      "target": "js",
+      "baseline_ms": [
+        97.89,
+        95.62,
+        96.91,
+        102.46,
+        99.41
+      ],
+      "candidate_ms": [
+        102.74,
+        120.28,
+        99.99,
+        108,
+        101.92
+      ],
+      "baseline_median_ms": 97.89,
+      "candidate_median_ms": 102.74,
+      "speedup": 0.95,
+      "delta_pct": 5
+    },
+    {
+      "case": "es256-verify-dual",
+      "target": "wasm-gc",
+      "baseline_ms": [
+        55.16,
+        52.84,
+        53.98,
+        51.5,
+        67.31
+      ],
+      "candidate_ms": [
+        50.3,
+        53.14,
+        51.47,
+        50.75,
+        49.89
+      ],
+      "baseline_median_ms": 53.98,
+      "candidate_median_ms": 50.75,
+      "speedup": 1.06,
+      "delta_pct": -6
+    },
+    {
+      "case": "eddsa-verify-dual",
+      "target": "js",
+      "baseline_ms": [
+        99.56,
+        99.21,
+        96.38,
+        97.36,
+        97.93
+      ],
+      "candidate_ms": [
+        100.94,
+        98.35,
+        97.6,
+        98.52,
+        101.3
+      ],
+      "baseline_median_ms": 97.93,
+      "candidate_median_ms": 98.52,
+      "speedup": 0.99,
+      "delta_pct": 0.6
+    },
+    {
+      "case": "eddsa-verify-dual",
+      "target": "wasm-gc",
+      "baseline_ms": [
+        67.53,
+        53.57,
+        50.32,
+        49.58,
+        49.84
+      ],
+      "candidate_ms": [
+        51.21,
+        51.05,
+        50.6,
+        50.5,
+        50.35
+      ],
+      "baseline_median_ms": 50.32,
+      "candidate_median_ms": 50.6,
+      "speedup": 0.99,
+      "delta_pct": 0.6
+    },
+    {
+      "case": "sha512-audit-64claims",
+      "target": "js",
+      "baseline_ms": [
+        161.87,
+        170.13,
+        156.84,
+        160.09,
+        157.36
+      ],
+      "candidate_ms": [
+        158.14,
+        157.91,
+        156,
+        160.36,
+        165.82
+      ],
+      "baseline_median_ms": 160.09,
+      "candidate_median_ms": 158.14,
+      "speedup": 1.01,
+      "delta_pct": -1.2
+    },
+    {
+      "case": "sha512-audit-64claims",
+      "target": "wasm-gc",
+      "baseline_ms": [
+        53.51,
+        44.64,
+        55.51,
+        48.21,
+        46.83
+      ],
+      "candidate_ms": [
+        46.89,
+        54.74,
+        46.04,
+        47.49,
+        47.78
+      ],
+      "baseline_median_ms": 48.21,
+      "candidate_median_ms": 47.49,
+      "speedup": 1.02,
+      "delta_pct": -1.5
+    }
+  ]
+}

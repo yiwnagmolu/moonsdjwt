@@ -34,7 +34,7 @@
 
 | 包名 | 职责 | 主要导出能力 |
 | --- | --- | --- |
-| `yiwnagmolu/moonsdjwt` | RFC 9901 核心协议 | `ClaimFrame`、`issue_sd_jwt`、`HolderCredential`、`verify_presentation`、`verify_jws_json_presentation`、`audit_token`、`SdJwtPresentation`、`SdJwtJsonSerialization` |
+| `yiwnagmolu/moonsdjwt` | RFC 9901 核心协议 | `ClaimFrame`、`issue_sd_jwt`、`HolderCredential`、`verify_presentation`、`verify_jws_json_presentation`、`verify_auto_presentation`、`audit_token`、`SdJwtPresentation`、`SdJwtJsonSerialization` |
 | `yiwnagmolu/moonsdjwt/jws` | JWK / JWS 与签名扩展抽象 | `Signer`、`Verifier`、`PrivateJwk`、`PublicJwk`、`JwkSigner`、`JwkVerifier`、`JwksVerifier`、`FnSigner`、`FnVerifier`、`extract_cnf_jwk` |
 | `yiwnagmolu/moonsdjwt/crypto` | 纯 MoonBit 密码原语 | `base64url_encode` / `base64url_decode`、`ct_eq`、`sha256` / `sha384` / `sha512`、`hmac_sha256` / `384` / `512`、`es256_sign` / `es256_verify`、`ed25519_sign` / `ed25519_verify` |
 | `yiwnagmolu/moonsdjwt/cmd/main` | `moonsdjwt` CLI 可执行入口 | `issue`、`present`、`verify`、`audit`、`inspect` 子命令 |
@@ -176,16 +176,16 @@ moon run cmd/main -- present "<SD-JWT-OR-JSON>" \
   --iat 1735000100 \
   --format general
 
-# 3. Verifier 校验（--issuer-jwk 支持单枚 Public JWK 或 {"keys":[...]} JWKS；退出码 1 表示验证拒绝）
+# 3. Verifier 校验（支持 Compact 与 Flattened/General JWS JSON；General 多签名可用 --signature-index 指定索引；--issuer-jwk 支持单枚 Public JWK 或 {"keys":[...]} JWKS；退出码 1 表示验证拒绝）
 moon run cmd/main -- verify "<SD-JWT+KB>" \
   --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
-  --require-kb --aud https://rp.example --nonce req-1 --json
+  --signature-index 0 --require-kb --aud https://rp.example --nonce req-1 --json
 
-# 4. 离线安全审计（--strict 下存在 Warning 也返回退出码 1）
-moon run cmd/main -- audit "<SD-JWT+KB>" --strict --json
+# 4. 离线安全审计（同样支持 General 多签名的 --signature-index；--strict 下存在 Warning 也返回退出码 1）
+moon run cmd/main -- audit "<SD-JWT+KB>" --signature-index 0 --strict --json
 
-# 5. 结构透视
-moon run cmd/main -- inspect "<SD-JWT+KB>" --json
+# 5. 结构透视（文本模式附带 Disclosed paths: 已披露路径汇总）
+moon run cmd/main -- inspect "<SD-JWT+KB>" --signature-index 0 --json
 ```
 
 ---
@@ -223,7 +223,7 @@ moon test --target js
 node tests/differential_node_test.mjs
 
 # 性能基准对比与冒烟测试（详见 benchmarks/README.md 与 CHANGELOG.md）
-node benchmarks/bench_sdjwt.mjs --baseline v0.1.0 --samples 5 --out benchmarks/v0.1.1-local.json
+node benchmarks/bench_sdjwt.mjs --baseline v0.1.1 --samples 5 --out benchmarks/v0.1.2-local.json
 node benchmarks/bench_sdjwt.mjs --smoke
 ```
 

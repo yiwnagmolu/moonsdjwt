@@ -1,5 +1,27 @@
 # moonsdjwt 性能基准
 
+## 0.1.1 与 0.1.2 端到端对比
+
+本基准对比 `v0.1.1`（基线提交 `78be51ec`）与 `0.1.2` 候选版（提交 `4d09a8a8`）在真实命令行工作流中的端到端耗时变化。`0.1.2` 的核心优化包括：P-256 与 Ed25519 4 齿固定基点 Comb 预计算表（`p256_comb_table`、`ed_comb_table`）、扩展欧几里得模逆（EGCD `mod_inv`）、`UInt64` 4×64 位肢扫位、预计算公钥签名 `ed25519_sign_with_public`、单遍零切片 `parse_compact_jws`、零分配 `compute_presentation_sd_hash`、惰性构造 Issuer 熵源的 `SaltGen`、单次解析的 `HolderCredential::receive` 以及单遍计数的 `AuditReport::to_json`。
+
+- 完整机器环境与逐样本数据见 [v0.1.2-windows.json](./v0.1.2-windows.json)。
+- 测试环境：`win32 10.0.26100 x64` · `AMD Ryzen 7 5800H`（16 核）· `Node v24.21.0` · `moon 0.1.20261104` / `moonc v0.10.20+65efd5b93` · 每组 5 个样本取中位数。
+
+| 用例 | Target | `0.1.1` 中位数 | `0.1.2` 中位数 | 加速比 | 变化 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `es256-issue-24disc` | `wasm-gc` | `52.9 ms` | `47.1 ms` | `1.12x` | **-11.0%** |
+| `es256-present-kb` | `wasm-gc` | `52.95 ms` | `48.3 ms` | `1.10x` | **-8.8%** |
+| `es256-verify-dual` | `wasm-gc` | `53.98 ms` | `50.75 ms` | `1.06x` | **-6.0%** |
+| `eddsa-verify-dual` | `wasm-gc` | `50.32 ms` | `50.6 ms` | `0.99x` | +0.6% |
+| `sha512-audit-64claims` | `wasm-gc` | `48.21 ms` | `47.49 ms` | `1.02x` | -1.5% |
+| `es256-issue-24disc` | `js` | `100.61 ms` | `96.28 ms` | `1.04x` | **-4.3%** |
+| `es256-present-kb` | `js` | `101.28 ms` | `100.73 ms` | `1.01x` | -0.5% |
+| `es256-verify-dual` | `js` | `97.89 ms` | `102.74 ms` | `0.95x` | +5.0% |
+| `eddsa-verify-dual` | `js` | `97.93 ms` | `98.52 ms` | `0.99x` | +0.6% |
+| `sha512-audit-64claims` | `js` | `160.09 ms` | `158.14 ms` | `1.01x` | -1.2% |
+
+> 说明：单次 CLI 调用中约 ~40–95 ms 来自 Node.js 与运行时冷启动开销；在固定基点签名占比更高的 `es256-issue-24disc`（`wasm-gc` -11.0%，`js` -4.3%）与 `es256-present-kb`（`wasm-gc` -8.8%）上 Comb 预计算表与 EGCD 模逆收益最为明显，而本就处于 ~50 ms / ~98 ms 进程启动平台区的短验签工作流则主要受单进程调度抖动影响。
+
 ## 0.1.0 与 0.1.1 端到端对比
 
 本基准对比 `v0.1.0`（基线提交 `9a38bdf`）与 `0.1.1` 候选版在真实命令行工作流中的耗时变化，涵盖纯 MoonBit 密码原语与协议解析的优化收益：
