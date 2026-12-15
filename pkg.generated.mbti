@@ -18,6 +18,8 @@ pub fn parse_compact_presentation(StringView) -> SdJwtPresentation raise SdJwtEr
 
 pub fn parse_jws_json_serialization(StringView) -> SdJwtJsonSerialization raise SdJwtError
 
+pub fn verify_auto_presentation(StringView, &@jws.Verifier, signature_index? : Int32, policy? : VerificationPolicy, holder_verifier? : &@jws.Verifier) -> VerifiedPresentation raise SdJwtError
+
 pub fn verify_jws_json_presentation(StringView, &@jws.Verifier, signature_index? : Int32, policy? : VerificationPolicy, holder_verifier? : &@jws.Verifier) -> VerifiedPresentation raise SdJwtError
 
 pub fn verify_presentation(StringView, &@jws.Verifier, policy? : VerificationPolicy, holder_verifier? : &@jws.Verifier) -> VerifiedPresentation raise SdJwtError

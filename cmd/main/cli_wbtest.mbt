@@ -147,3 +147,85 @@ test "CLI --version, --format flattened/general JWS JSON, and JWKS verification"
   )
   assert_eq(bad_fmt.exit_code, 2)
 }
+
+///|
+test "CLI --signature-index multi-signature JWS JSON and inspect disclosed paths" {
+  let iss1_priv = @jws.PrivateJwk::parse(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\",\"kid\":\"iss-1\"}"[:],
+  )
+  let iss2_priv = @jws.PrivateJwk::parse(
+    "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"d\":\"ySg34L710eh4XvBdE980DVvFgs7cm8ATPgSfC9V4XN8\",\"kid\":\"iss-2\"}"[:],
+  )
+  let hold_priv = @jws.PrivateJwk::parse(
+    "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\"}"[:],
+  )
+  let s1 = @jws.JwkSigner::new(iss1_priv)
+  let s2 = @jws.JwkSigner::new(iss2_priv)
+  let d = @sdjwt.Disclosure::new_property(
+    salt="multi-sig-cli-salt-16b",
+    name="department",
+    value=Json::string("security"),
+  )
+  let payload : Map[String, Json] = {
+    "iss": Json::string("https://multi.example"),
+    "sub": Json::string("u-multi"),
+    "_sd_alg": Json::string("sha-256"),
+    "_sd": Json::array([Json::string(d.digest(@sdjwt.Sha256))]),
+    "cnf": Json::object({ "jwk": hold_priv.to_public().to_json() }),
+  }
+  let jws1 = @jws.parse_compact_jws(
+    @jws.sign_compact_jws(payload, s1, typ="example+sd-jwt")[:],
+  )
+  let jws2 = @jws.parse_compact_jws(
+    @jws.sign_compact_jws(payload, s2, typ="example+sd-jwt")[:],
+  )
+  let multi_json : @sdjwt.SdJwtJsonSerialization = {
+    payload_b64: jws1.raw_payload,
+    signatures: [
+      {
+        protected_b64: jws1.raw_protected,
+        signature_b64: jws1.raw_signature,
+        header: None,
+      },
+      {
+        protected_b64: jws2.raw_protected,
+        signature_b64: jws2.raw_signature,
+        header: None,
+      },
+    ],
+    disclosures: [d],
+    kb_jwt: None,
+  }
+  let multi_str = multi_json.to_general_jws_json().stringify()
+  let jwks_str = "{\"keys\":[" +
+    iss1_priv.to_public().to_json().stringify() +
+    "," +
+    iss2_priv.to_public().to_json().stringify() +
+    "]}"
+
+  let verify1 = run_cli_args(
+    [
+      "verify", multi_str, "--issuer-jwk", jwks_str, "--signature-index", "1", "--json",
+    ][:],
+  )
+  assert_eq(verify1.exit_code, 0)
+  assert_true(verify1.stdout.contains("\"issuer_alg\": \"EdDSA\""))
+  assert_true(verify1.stdout.contains("\"department\": \"security\""))
+
+  let audit1 = run_cli_args(
+    ["audit", multi_str, "--signature-index", "1", "--strict", "--json"][:],
+  )
+  assert_eq(audit1.exit_code, 0)
+  assert_true(audit1.stdout.contains("\"issuer_alg\": \"EdDSA\""))
+
+  let inspect_txt = run_cli_args(
+    ["inspect", multi_str, "--signature-index", "1"][:],
+  )
+  assert_eq(inspect_txt.exit_code, 0)
+  assert_true(inspect_txt.stdout.contains("Disclosed paths: department"))
+
+  let bad_idx = run_cli_args(
+    ["inspect", multi_str, "--signature-index", "-1"][:],
+  )
+  assert_eq(bad_idx.exit_code, 2)
+}

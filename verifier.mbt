@@ -513,3 +513,32 @@ pub fn verify_jws_json_presentation(
   let pres = parsed.to_presentation(signature_index~)
   verify_sd_jwt_presentation(pres, issuer_verifier, policy~, holder_verifier?)
 }
+
+///|
+/// Automatically detect Compact vs RFC 9901 Section 8 JWS JSON Serialization
+/// and verify the presentation (selecting `signature_index` for General JWS
+/// JSON multi-signature envelopes).
+pub fn verify_auto_presentation(
+  input : StringView,
+  issuer_verifier : &@jws.Verifier,
+  signature_index~ : Int32 = 0,
+  policy~ : VerificationPolicy = VerificationPolicy::default(),
+  holder_verifier? : &@jws.Verifier,
+) -> VerifiedPresentation raise SdJwtError {
+  let trimmed = input.trim()
+  if trimmed.has_prefix("{") {
+    verify_jws_json_presentation(
+      trimmed,
+      issuer_verifier,
+      signature_index~,
+      policy~,
+      holder_verifier?,
+    )
+  } else if signature_index != 0 {
+    raise InvalidJwsJsonSerialization(
+      "signature_index != 0 requires JWS JSON serialization",
+    )
+  } else {
+    verify_presentation(trimmed, issuer_verifier, policy~, holder_verifier?)
+  }
+}

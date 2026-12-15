@@ -354,3 +354,131 @@ test "RFC 9901 structural invariants: nested _sd_alg, sibling collision, duplica
   }
   assert_eq(err_seen, Some(@moonsdjwt.ReservedClaimName("...")))
 }
+
+///|
+test "verify_auto_presentation handles Compact, Flattened, and multi-signature General JWS JSON" {
+  let (iss1_priv, iss1_pub, hold_priv, hold_pub) = make_test_keys()
+  let iss2_priv = @jws.PrivateJwk::parse(
+    "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"d\":\"ySg34L710eh4XvBdE980DVvFgs7cm8ATPgSfC9V4XN8\",\"kid\":\"iss-ed-2\"}"[:],
+  )
+  let iss1_signer = @jws.JwkSigner::new(iss1_priv)
+  let iss2_signer = @jws.JwkSigner::new(iss2_priv)
+  let iss1_verifier = @jws.JwkVerifier::new(iss1_pub)
+  let iss2_verifier = @jws.JwkVerifier::new(iss2_priv.to_public())
+  let hold_signer = @jws.JwkSigner::new(hold_priv)
+
+  let d_role = @moonsdjwt.Disclosure::new_property(
+    salt="multi-sig-salt-16b",
+    name="role",
+    value=Json::string("reviewer"),
+  )
+  let payload : Map[String, Json] = {
+    "iss": Json::string("https://multi-issuer.example"),
+    "sub": Json::string("u-multi"),
+    "_sd_alg": Json::string("sha-256"),
+    "_sd": Json::array([Json::string(d_role.digest(@moonsdjwt.Sha256))]),
+    "cnf": Json::object({ "jwk": hold_pub.to_json() }),
+  }
+  let jwt1 = @jws.sign_compact_jws(payload, iss1_signer, typ="example+sd-jwt")
+  let jwt2 = @jws.sign_compact_jws(payload, iss2_signer, typ="example+sd-jwt")
+  let jws1 = @jws.parse_compact_jws(jwt1[:])
+  let jws2 = @jws.parse_compact_jws(jwt2[:])
+
+  let kb1 = sign_kb(hold_signer, @moonsdjwt.Sha256, jwt1, [d_role])
+  let compact = jwt1 + "~" + d_role.encoded + "~" + kb1
+  let flattened_str = @moonsdjwt.parse_compact_presentation(compact[:])
+    .to_flattened_jws_json()
+    .stringify()
+
+  // Note: sig[1] KB-JWT binds to issuer_jwt projected for signature_index=1 (RFC 9901 §8.1).
+  let kb2 = sign_kb(hold_signer, @moonsdjwt.Sha256, jwt2, [d_role])
+  let gen_for_0 : @moonsdjwt.SdJwtJsonSerialization = {
+    payload_b64: jws1.raw_payload,
+    signatures: [
+      {
+        protected_b64: jws1.raw_protected,
+        signature_b64: jws1.raw_signature,
+        header: None,
+      },
+      {
+        protected_b64: jws2.raw_protected,
+        signature_b64: jws2.raw_signature,
+        header: None,
+      },
+    ],
+    disclosures: [d_role],
+    kb_jwt: Some(kb1),
+  }
+  let gen_for_1 : @moonsdjwt.SdJwtJsonSerialization = {
+    ..gen_for_0,
+    kb_jwt: Some(kb2),
+  }
+
+  let policy : @moonsdjwt.VerificationPolicy = {
+    ..@moonsdjwt.VerificationPolicy::default(),
+    require_key_binding: true,
+    expected_aud: Some("https://verifier.example.org"),
+    expected_nonce: Some("n-123"),
+    expected_typ: Some("example+sd-jwt"),
+  }
+
+  let v_compact = @moonsdjwt.verify_auto_presentation(
+    compact[:],
+    iss1_verifier,
+    policy~,
+  )
+  let v_flat = @moonsdjwt.verify_auto_presentation(
+    flattened_str[:],
+    iss1_verifier,
+    policy~,
+  )
+  let v_sig0 = @moonsdjwt.verify_auto_presentation(
+    gen_for_0.to_general_jws_json().stringify()[:],
+    iss1_verifier,
+    signature_index=0,
+    policy~,
+  )
+  let v_sig1 = @moonsdjwt.verify_auto_presentation(
+    gen_for_1.to_general_jws_json().stringify()[:],
+    iss2_verifier,
+    signature_index=1,
+    policy~,
+  )
+  assert_eq(
+    v_compact.processed_payload.get("role"),
+    Some(Json::string("reviewer")),
+  )
+  assert_eq(v_flat.issuer_alg, "ES256")
+  assert_eq(v_sig0.issuer_alg, "ES256")
+  assert_eq(v_sig1.issuer_alg, "EdDSA")
+
+  // signature_index != 0 on Compact MUST fail cleanly
+  let mut compact_idx_err : @moonsdjwt.SdJwtError? = None
+  try {
+    let _ = @moonsdjwt.verify_auto_presentation(
+      compact[:],
+      iss1_verifier,
+      signature_index=1,
+      policy~,
+    )
+  } catch {
+    e => compact_idx_err = Some(e)
+  }
+  assert_true(
+    compact_idx_err is Some(@moonsdjwt.InvalidJwsJsonSerialization(_)),
+  )
+
+  // Mismatched verifier on signature_index=1 MUST fail signature verification
+  let mut wrong_key_err : @moonsdjwt.SdJwtError? = None
+  try {
+    let _ = @moonsdjwt.verify_auto_presentation(
+      gen_for_1.to_general_jws_json().stringify()[:],
+      iss1_verifier,
+      signature_index=1,
+      policy~,
+    )
+  } catch {
+    e => wrong_key_err = Some(e)
+  }
+  assert_true(wrong_key_err is Some(@moonsdjwt.SignatureInvalid(_)))
+}

@@ -6,17 +6,32 @@ pub(all) struct CliOutcome {
 }
 
 ///|
-let cli_version : String = "moonsdjwt 0.1.1"
+let cli_version : String = "moonsdjwt 0.1.2"
 
 ///|
 fn usage_text() -> String {
   "Usage:\n" +
   "  moonsdjwt --version\n" +
-  "  moonsdjwt inspect <sd-jwt-or-json> [--json]\n" +
-  "  moonsdjwt audit <sd-jwt-or-json> [--strict] [--json]\n" +
-  "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-or-jwks-json> [--require-kb] [--holder-jwk <jwk-or-jwks-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch>] [--kb-max-age <seconds>] [--require-claim <name>] [--json]\n" +
+  "  moonsdjwt inspect <sd-jwt-or-json> [--signature-index <n>] [--json]\n" +
+  "  moonsdjwt audit <sd-jwt-or-json> [--signature-index <n>] [--strict] [--json]\n" +
+  "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-or-jwks-json> [--signature-index <n>] [--require-kb] [--holder-jwk <jwk-or-jwks-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch>] [--kb-max-age <seconds>] [--require-claim <name>] [--json]\n" +
   "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--format <compact|flattened|general>] [--json]\n" +
   "  moonsdjwt present <sd-jwt-or-json> [--select <comma-paths>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--format <compact|flattened|general>] [--json]\n"
+}
+
+///|
+fn parse_sig_index_flag(v : String) -> Result[Int32, CliOutcome] {
+  match parse_int64_str(v) {
+    Some(n) if n >= 0L && n <= 2147483647L => Ok(n.to_int())
+    _ =>
+      Err({
+        exit_code: 2,
+        stdout: "",
+        stderr: "Invalid non-negative integer for --signature-index: " +
+        v +
+        "\n",
+      })
+  }
 }
 
 ///|
@@ -160,6 +175,7 @@ fn take_flag_value(
 ///|
 fn cmd_inspect(args : ArrayView[String]) -> CliOutcome {
   let mut token : String? = None
+  let mut signature_index = 0
   let mut as_json = false
   let mut i = 1
   while i < args.length() {
@@ -167,6 +183,17 @@ fn cmd_inspect(args : ArrayView[String]) -> CliOutcome {
     if arg == "--json" {
       as_json = true
       i += 1
+    } else if arg == "--signature-index" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          match parse_sig_index_flag(v) {
+            Ok(idx) => signature_index = idx
+            Err(e) => return e
+          }
+          i = next
+        }
+        Err(e) => return e
+      }
     } else if arg.has_prefix("-") {
       return {
         exit_code: 2,
@@ -193,7 +220,7 @@ fn cmd_inspect(args : ArrayView[String]) -> CliOutcome {
         stderr: "Missing SD-JWT input\n" + usage_text(),
       }
   }
-  let report = @sdjwt.audit_token(tok[:]) catch {
+  let report = @sdjwt.audit_token(tok[:], signature_index~) catch {
     err =>
       return { exit_code: 1, stdout: "", stderr: "Error: " + err.to_string(), }
   }
@@ -215,6 +242,18 @@ fn cmd_inspect(args : ArrayView[String]) -> CliOutcome {
       report.total_embedded_digests.to_string() +
       " embedded\n",
     )
+    sb.write_string("Disclosed paths: ")
+    if report.disclosures.is_empty() {
+      sb.write_string("(none)\n")
+    } else {
+      for idx, entry in report.disclosures {
+        if idx > 0 {
+          sb.write_string(", ")
+        }
+        sb.write_string(entry.path)
+      }
+      sb.write_string("\n")
+    }
     sb.write_string("Key Binding: " + report.has_key_binding.to_string() + "\n")
     sb.write_string("Processed Payload:\n")
     sb.write_string(Json::object(report.processed_payload).stringify(indent=2))
@@ -225,6 +264,7 @@ fn cmd_inspect(args : ArrayView[String]) -> CliOutcome {
 ///|
 fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
   let mut token : String? = None
+  let mut signature_index = 0
   let mut strict = false
   let mut as_json = false
   let mut i = 1
@@ -236,6 +276,17 @@ fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
     } else if arg == "--json" {
       as_json = true
       i += 1
+    } else if arg == "--signature-index" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          match parse_sig_index_flag(v) {
+            Ok(idx) => signature_index = idx
+            Err(e) => return e
+          }
+          i = next
+        }
+        Err(e) => return e
+      }
     } else if arg.has_prefix("-") {
       return {
         exit_code: 2,
@@ -262,7 +313,7 @@ fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
         stderr: "Missing SD-JWT input\n" + usage_text(),
       }
   }
-  let report = @sdjwt.audit_token(tok[:]) catch {
+  let report = @sdjwt.audit_token(tok[:], signature_index~) catch {
     err =>
       return { exit_code: 1, stdout: "", stderr: "Error: " + err.to_string(), }
   }
@@ -295,6 +346,7 @@ fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
 ///|
 fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
   let mut token : String? = None
+  let mut signature_index = 0
   let mut issuer_jwk_str : String? = None
   let mut holder_jwk_str : String? = None
   let mut require_kb = false
@@ -314,6 +366,17 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
     } else if arg == "--json" {
       as_json = true
       i += 1
+    } else if arg == "--signature-index" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          match parse_sig_index_flag(v) {
+            Ok(idx) => signature_index = idx
+            Err(e) => return e
+          }
+          i = next
+        }
+        Err(e) => return e
+      }
     } else if arg == "--issuer-jwk" || arg == "--issuer-jwks" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
@@ -451,24 +514,13 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
     kb_max_age_seconds: kb_max_age,
     required_claims,
   }
-  let trimmed = tok.trim()
-  let verified = try {
-    if trimmed.has_prefix("{") {
-      @sdjwt.verify_jws_json_presentation(
-        trimmed,
-        issuer_verifier,
-        policy~,
-        holder_verifier?,
-      )
-    } else {
-      @sdjwt.verify_presentation(
-        trimmed,
-        issuer_verifier,
-        policy~,
-        holder_verifier?,
-      )
-    }
-  } catch {
+  let verified = @sdjwt.verify_auto_presentation(
+    tok[:],
+    issuer_verifier,
+    signature_index~,
+    policy~,
+    holder_verifier?,
+  ) catch {
     err =>
       return {
         exit_code: 1,
