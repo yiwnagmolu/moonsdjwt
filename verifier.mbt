@@ -257,9 +257,9 @@ fn check_temporal_claims(
 }
 
 ///|
-/// Verify an already parsed `SdJwtPresentation` per IETF RFC 9901 §7.1 & §7.3.
-pub fn verify_sd_jwt_presentation(
+fn verify_parsed_sd_jwt_presentation(
   pres : SdJwtPresentation,
+  parsed_issuer_jws : @jws.CompactJws,
   issuer_verifier : &@jws.Verifier,
   policy~ : VerificationPolicy = VerificationPolicy::default(),
   holder_verifier? : &@jws.Verifier,
@@ -269,8 +269,8 @@ pub fn verify_sd_jwt_presentation(
   if policy.require_key_binding && pres.kb_jwt is None {
     raise KeyBindingRequired
   }
-  let issuer_jws = @jws.verify_compact_jws(
-    pres.issuer_jwt[:],
+  let issuer_jws = @jws.verify_parsed_jws(
+    parsed_issuer_jws,
     issuer_verifier,
     allowed_algs?=policy.allowed_algs,
     expected_typ?=policy.expected_typ,
@@ -292,12 +292,14 @@ pub fn verify_sd_jwt_presentation(
     None => ()
   }
   let disc_map : Map[String, Disclosure] = Map([])
+  let digests : Array[String] = []
   for d in pres.disclosures {
     let dig = d.digest(sd_alg)
     if disc_map.contains(dig) {
       raise DuplicateDigest(dig)
     }
     disc_map[dig] = d
+    digests.push(dig)
   }
   let state : ReconstructState = {
     disc_map,
@@ -308,8 +310,7 @@ pub fn verify_sd_jwt_presentation(
   let processed_payload = reconstruct_object(state, issuer_jws.payload, 0)
   // RFC 9901 §7.1 Step 5: every provided disclosure must be referenced.
   if state.used_digests.length() != pres.disclosures.length() {
-    for d in pres.disclosures {
-      let dig = d.digest(sd_alg)
+    for dig in digests {
       if !state.used_digests.contains(dig) {
         raise UnreferencedDisclosure(dig)
       }
@@ -461,6 +462,29 @@ pub fn verify_sd_jwt_presentation(
       holder_jwk,
     }
   }
+}
+
+///|
+/// Verify an already parsed `SdJwtPresentation` per IETF RFC 9901 §7.1 & §7.3.
+pub fn verify_sd_jwt_presentation(
+  pres : SdJwtPresentation,
+  issuer_verifier : &@jws.Verifier,
+  policy~ : VerificationPolicy = VerificationPolicy::default(),
+  holder_verifier? : &@jws.Verifier,
+) -> VerifiedPresentation raise SdJwtError {
+  if policy.require_key_binding && pres.kb_jwt is None {
+    raise KeyBindingRequired
+  }
+  let parsed_issuer_jws = @jws.parse_compact_jws(pres.issuer_jwt[:]) catch {
+    err => raise map_jws_error(err)
+  }
+  verify_parsed_sd_jwt_presentation(
+    pres,
+    parsed_issuer_jws,
+    issuer_verifier,
+    policy~,
+    holder_verifier?,
+  )
 }
 
 ///|

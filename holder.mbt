@@ -218,12 +218,14 @@ fn build_holder_credential(
     Some(_) => raise UnsupportedHashAlg("_sd_alg claim must be a string")
   }
   let disc_map : Map[String, Disclosure] = Map([])
+  let digests : Array[String] = []
   for d in pres.disclosures {
     let dig = d.digest(sd_alg)
     if disc_map.contains(dig) {
       raise DuplicateDigest(dig)
     }
     disc_map[dig] = d
+    digests.push(dig)
   }
   let state : IndexState = {
     disc_map,
@@ -234,8 +236,7 @@ fn build_holder_credential(
   }
   let processed_payload = index_object(state, issuer_jws.payload, "", None, 0)
   if state.used_digests.length() != pres.disclosures.length() {
-    for d in pres.disclosures {
-      let dig = d.digest(sd_alg)
+    for dig in digests {
       if !state.used_digests.contains(dig) {
         raise UnreferencedDisclosure(dig)
       }
@@ -278,10 +279,15 @@ pub fn HolderCredential::receive(
   policy~ : VerificationPolicy = VerificationPolicy::default(),
 ) -> HolderCredential raise SdJwtError {
   let pres = parse_holder_input_presentation(input)
-  let _ = verify_sd_jwt_presentation(pres, issuer_verifier, policy~)
   let issuer_jws = @jws.parse_compact_jws(pres.issuer_jwt[:]) catch {
     err => raise map_jws_error(err)
   }
+  let _ = verify_parsed_sd_jwt_presentation(
+    pres,
+    issuer_jws,
+    issuer_verifier,
+    policy~,
+  )
   build_holder_credential(pres, issuer_jws, policy.max_depth)
 }
 
@@ -314,12 +320,18 @@ fn entry_matches_selector(entry_path : String, selector : String) -> Bool {
     return true
   }
   if selector.has_suffix(".*") {
-    let prefix = selector.clamped_view(start=0, end=selector.length() - 2)
-    return entry_path.has_prefix(prefix.to_owned() + ".")
+    let plen = selector.length() - 2
+    let prefix = selector.clamped_view(start=0, end=plen)
+    return entry_path.length() > plen &&
+      entry_path[plen] == '.'.to_int().to_uint16() &&
+      entry_path.clamped_view(start=0, end=plen) == prefix
   }
   if selector.has_suffix("[*]") {
-    let prefix = selector.clamped_view(start=0, end=selector.length() - 3)
-    return entry_path.has_prefix(prefix.to_owned() + "[")
+    let plen = selector.length() - 3
+    let prefix = selector.clamped_view(start=0, end=plen)
+    return entry_path.length() > plen &&
+      entry_path[plen] == '['.to_int().to_uint16() &&
+      entry_path.clamped_view(start=0, end=plen) == prefix
   }
   entry_path == selector
 }

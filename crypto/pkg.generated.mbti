@@ -16,6 +16,8 @@ pub fn ed25519_public_from_seed(BytesView) -> Bytes raise CryptoError
 
 pub fn ed25519_sign(BytesView, BytesView) -> Bytes raise CryptoError
 
+pub fn ed25519_sign_with_public(BytesView, BytesView, BytesView) -> Bytes raise CryptoError
+
 pub fn ed25519_verify(BytesView, BytesView, BytesView) -> Bool
 
 pub fn es256_sign(BytesView, BytesView) -> Bytes raise CryptoError

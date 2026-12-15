@@ -77,8 +77,8 @@ pub impl Signer for JwkSigner with fn sign(self, signing_input) {
       @crypto.es256_sign(d[:], signing_input) catch {
         err => raise SignatureInvalid(err.to_string())
       }
-    (OkpEd25519(d~, ..), "EdDSA") =>
-      @crypto.ed25519_sign(d[:], signing_input) catch {
+    (OkpEd25519(x~, d~, ..), "EdDSA") =>
+      @crypto.ed25519_sign_with_public(d[:], x[:], signing_input) catch {
         err => raise SignatureInvalid(err.to_string())
       }
     (Oct(k~, ..), "HS256") => @crypto.hmac_sha256(key=k[:], data=signing_input)
@@ -297,9 +297,26 @@ pub struct CompactJws {
 }
 
 ///|
+fn ascii_jws_signing_input(
+  raw_protected : String,
+  raw_payload : String,
+) -> Bytes {
+  let plen = raw_protected.length()
+  let qlen = raw_payload.length()
+  let out = FixedArray::make(plen + 1 + qlen, b'.')
+  for i in 0..<plen {
+    out[i] = raw_protected[i].to_byte()
+  }
+  for i in 0..<qlen {
+    out[plen + 1 + i] = raw_payload[i].to_byte()
+  }
+  Bytes::from_array(out)
+}
+
+///|
 /// Return the exact JWS signing input ASCII bytes (`<raw_protected>.<raw_payload>`).
 pub fn CompactJws::signing_input(self : CompactJws) -> Bytes {
-  @utf8.encode(self.raw_protected + "." + self.raw_payload)
+  ascii_jws_signing_input(self.raw_protected, self.raw_payload)
 }
 
 ///|
@@ -376,13 +393,32 @@ pub fn parse_jws_parts(
 ///|
 /// Parse a JWS Compact Serialization string (`header.payload.signature`).
 pub fn parse_compact_jws(token : StringView) -> CompactJws raise JwsError {
-  let parts : Array[StringView] = token.split(".").collect()
-  if parts.length() != 3 {
+  let dot = '.'.to_int().to_uint16()
+  let mut first_dot = -1
+  let mut second_dot = -1
+  for i in 0..<token.length() {
+    if token[i] == dot {
+      if first_dot < 0 {
+        first_dot = i
+      } else if second_dot < 0 {
+        second_dot = i
+      } else {
+        raise MalformedJws(
+          "JWS compact serialization must have exactly 3 dot-separated parts",
+        )
+      }
+    }
+  }
+  if first_dot < 0 || second_dot < 0 {
     raise MalformedJws(
       "JWS compact serialization must have exactly 3 dot-separated parts",
     )
   }
-  parse_jws_parts(parts[0], parts[1], parts[2])
+  parse_jws_parts(
+    token.clamped_view(start=0, end=first_dot),
+    token.clamped_view(start=first_dot + 1, end=second_dot),
+    token.clamped_view(start=second_dot + 1, end=token.length()),
+  )
 }
 
 ///|
@@ -470,7 +506,7 @@ pub fn sign_compact_jws(
   let pay_json = Json::object(payload).stringify()
   let raw_protected = @crypto.base64url_encode(@utf8.encode(hdr_json[:])[:])
   let raw_payload = @crypto.base64url_encode(@utf8.encode(pay_json[:])[:])
-  let signing_input = @utf8.encode(raw_protected + "." + raw_payload)
+  let signing_input = ascii_jws_signing_input(raw_protected, raw_payload)
   let sig = signer.sign(signing_input[:])
   let raw_sig = @crypto.base64url_encode(sig[:])
   raw_protected + "." + raw_payload + "." + raw_sig

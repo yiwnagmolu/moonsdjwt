@@ -9,8 +9,55 @@ fn mod_pos(x : @bigint.BigInt, m : @bigint.BigInt) -> @bigint.BigInt {
 }
 
 ///|
-fn mod_inv(a : @bigint.BigInt, prime : @bigint.BigInt) -> @bigint.BigInt {
-  mod_pos(a, prime).pow(prime - 2N, modulus=prime)
+fn mod_inv(a : @bigint.BigInt, modulus : @bigint.BigInt) -> @bigint.BigInt {
+  let mut t = 0N
+  let mut new_t = 1N
+  let mut r = modulus
+  let mut new_r = mod_pos(a, modulus)
+  while !new_r.is_zero() {
+    let q = r / new_r
+    let next_t = t - q * new_t
+    t = new_t
+    new_t = next_t
+    let next_r = r - q * new_r
+    r = new_r
+    new_r = next_r
+  }
+  if t.compare_int(0) < 0 {
+    t + modulus
+  } else {
+    t
+  }
+}
+
+///|
+fn u256_limbs(k : @bigint.BigInt) -> (UInt64, UInt64, UInt64, UInt64) {
+  (
+    k.to_uint64(),
+    (k >> 64).to_uint64(),
+    (k >> 128).to_uint64(),
+    (k >> 192).to_uint64(),
+  )
+}
+
+///|
+fn u256_bit(
+  w0 : UInt64,
+  w1 : UInt64,
+  w2 : UInt64,
+  w3 : UInt64,
+  i : Int32,
+) -> Bool {
+  let word = if i < 64 {
+    w0
+  } else if i < 128 {
+    w1
+  } else if i < 192 {
+    w2
+  } else {
+    w3
+  }
+  ((word >> (i & 63)) & 1UL) != 0UL
 }
 
 ///|
@@ -195,16 +242,108 @@ fn p256_add(p1 : P256Point, p2 : P256Point) -> P256Point {
 }
 
 ///|
-fn p256_scalar_mul(pt : P256Point, k : @bigint.BigInt) -> P256Point {
-  if k <= 0N {
+let p256_comb_table : FixedArray[P256Point] = [
+  { x: 1N, y: 1N, z: 0N, },
+  {
+    x: 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296N,
+    y: 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5N,
+    z: 1N,
+  },
+  {
+    x: 0x0fa822bc2811aaa58492592e326e25de29493baaad651f7e90e75cb48e14db63N,
+    y: 0xbff44ae8f5dba80d6f4ad4bcb3df188b34b1a65050fe82f5e41124545f462ee7N,
+    z: 1N,
+  },
+  {
+    x: 0x300a4bbc89d6726fb257c0de95e02789e96c98fd0d35f1fa93391ce2097992afN,
+    y: 0x72aac7e0d09b46447f1ddb25ff1e3c6f5bb1eeada9d806a5aa54a291c08127a0N,
+    z: 1N,
+  },
+  {
+    x: 0x447d739beedb5e67fb982fd588c6766efc35ff7dc297eac357c84fc9d789bd85N,
+    y: 0x2d4825ab834131eee12e9d953a4aaff73d349b95a7fae5000c7e33c972e25b32N,
+    z: 1N,
+  },
+  {
+    x: 0xef9519328a9c72ffddc6068bb91dfc60ef7fbd2b1a0a11b713949c932a1d367fN,
+    y: 0x611e9fc37dbb2c9bc1ee9807022c219c23183b0895ca1740196035a77376d8a8N,
+    z: 1N,
+  },
+  {
+    x: 0x550663797b51f5d87dea6482e11238bf2936df5ec6c9bc36cae2b1920b57f4bcN,
+    y: 0x157164848aecb8510afa40018d9d50e59fb3d576dbdefbe144ffe216348a964cN,
+    z: 1N,
+  },
+  {
+    x: 0xeb5d7745b21141eaa2e8f483f43e43917ccd84e70d715f26e48ecafffc5cde01N,
+    y: 0xeafd72ebdbecc17b0990e6a158006cee85f22cfe2844b645cac917e2731a3479N,
+    z: 1N,
+  },
+  {
+    x: 0xa6d39677a78492762736ff8344315fc596439591a3c6b94a6cf20ffb313728beN,
+    y: 0x674f84749b0b881666b8babd2d27ecdf824a920c2284059bf2bab833c357f5f4N,
+    z: 1N,
+  },
+  {
+    x: 0x4e769e7672c9ddad31855f7db8c7fedb74e02f080203a56b2df48c04677c8a3eN,
+    y: 0x42b99082de8306631ec0057206947281fb9ae16f3b9122a5a4c36165b824bbb0N,
+    z: 1N,
+  },
+  {
+    x: 0x78878ef61c6ce04d7fdc1ca008a1c478d1f89e799c0ce1316ef95150dda868b9N,
+    y: 0xb6cb3f5d7b72c321de53142c12309def6ace570ebde08d4f9c62b9121fe0d976N,
+    z: 1N,
+  },
+  {
+    x: 0x0c88bc4d716b1287595c5220812ffcae5b82dd5bd54fb4967f991ed2c31a3573N,
+    y: 0xdd5ddea3f3901dc618d1b5b39c04e6aa7c8181f4df2564f33a57bf635f48aca8N,
+    z: 1N,
+  },
+  {
+    x: 0x68f344af6b317466efe0a423083e49f343a0a28c42ba792fe96a79fb3e72ad0cN,
+    y: 0x31b9c405f8540a20604ed93c24d67ff3668bfc2271f5c626cdfe17db3fb24d4aN,
+    z: 1N,
+  },
+  {
+    x: 0x4052bf4b6f461db9663c62c3edbad7a00d1a10144ec39c28d36b4789a2582e7fN,
+    y: 0xfecf4d5190b0fc61862be6bd71d70cc8e724f33999bfcc5b235a27c3188d25ebN,
+    z: 1N,
+  },
+  {
+    x: 0x1eddbae2c802e41a123202a8f62bff7aafdf5cc08526a7a474346c10a1d4cfacN,
+    y: 0x43104d86560ebcfc0c45f45273db33a036e06b7e4c7019178fa0af2dd603f844N,
+    z: 1N,
+  },
+  {
+    x: 0xb48e26b484f7a21c0a4a46fb6aaf363a66b0de3225c4744b9615b5110d1d78e5N,
+    y: 0xfac015404d4d3dab64131bcdfed6f668c004e4048b7b0f9806ebb0f621a01b2dN,
+    z: 1N,
+  },
+]
+
+///|
+fn p256_base_mul(k : @bigint.BigInt) -> P256Point {
+  let s = mod_pos(k, p256_n)
+  if s.is_zero() {
     return p256_infinity()
   }
+  let (w0, w1, w2, w3) = u256_limbs(s)
   let mut res = p256_infinity()
-  let mut i = k.bit_length() - 1
+  let mut i = 63
   while i >= 0 {
-    res = p256_double(res)
-    if !((k >> i) & 1N).is_zero() {
-      res = p256_add(res, pt)
+    if !p256_is_infinity(res) {
+      res = p256_double(res)
+    }
+    let idx = (((w0 >> i) & 1UL) |
+    (((w1 >> i) & 1UL) << 1) |
+    (((w2 >> i) & 1UL) << 2) |
+    (((w3 >> i) & 1UL) << 3)).to_int()
+    if idx != 0 {
+      res = if p256_is_infinity(res) {
+        p256_comb_table[idx]
+      } else {
+        p256_add(res, p256_comb_table[idx])
+      }
     }
     i -= 1
   }
@@ -221,12 +360,15 @@ fn p256_shamir_mul(
   let p12 = p256_add(p1, p2)
   let b1_len = u1.bit_length()
   let b2_len = u2.bit_length()
-  let mut i = (if b1_len > b2_len { b1_len } else { b2_len }) - 1
+  let max_len = if b1_len > b2_len { b1_len } else { b2_len }
+  let (u1_0, u1_1, u1_2, u1_3) = u256_limbs(u1)
+  let (u2_0, u2_1, u2_2, u2_3) = u256_limbs(u2)
+  let mut i = max_len - 1
   let mut res = p256_infinity()
   while i >= 0 {
     res = p256_double(res)
-    let bit1 = !((u1 >> i) & 1N).is_zero()
-    let bit2 = !((u2 >> i) & 1N).is_zero()
+    let bit1 = u256_bit(u1_0, u1_1, u1_2, u1_3, i)
+    let bit2 = u256_bit(u2_0, u2_1, u2_2, u2_3, i)
     if bit1 && bit2 {
       res = p256_add(res, p12)
     } else if bit1 {
@@ -283,8 +425,7 @@ pub fn p256_public_from_private(
   if d_int.compare_int(1) < 0 || d_int >= p256_n {
     raise InvalidKey("P-256 private key scalar out of range [1, n-1]")
   }
-  let g : P256Point = { x: p256_gx, y: p256_gy, z: 1N, }
-  match p256_to_affine(p256_scalar_mul(g, d_int)) {
+  match p256_to_affine(p256_base_mul(d_int)) {
     Some((qx, qy)) => (bigint_to_be(qx, 32), bigint_to_be(qy, 32))
     None => raise InvalidKey("derived point at infinity")
   }
@@ -339,12 +480,11 @@ pub fn es256_sign(
     data=concat_bytes([v[:], sep1[:], d, h1_octets[:]])[:],
   )
   v = hmac_sha256(key=k[:], data=v[:])
-  let g : P256Point = { x: p256_gx, y: p256_gy, z: 1N, }
   for _attempt in 0..<128 {
     v = hmac_sha256(key=k[:], data=v[:])
     let cand_k = bigint_from_be(v[:])
     if cand_k.compare_int(1) >= 0 && cand_k < p256_n {
-      match p256_to_affine(p256_scalar_mul(g, cand_k)) {
+      match p256_to_affine(p256_base_mul(cand_k)) {
         Some((rx, _ry)) => {
           let r = rx % p256_n
           if !r.is_zero() {

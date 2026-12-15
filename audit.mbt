@@ -113,6 +113,17 @@ pub fn AuditReport::to_json(self : AuditReport) -> Json {
       }),
     )
   }
+  let mut error_count = 0
+  let mut warning_count = 0
+  let finding_json : Array[Json] = []
+  for f in self.findings {
+    match f.severity {
+      AuditSeverity::Error => error_count += 1
+      AuditSeverity::Warning => warning_count += 1
+      AuditSeverity::Info => ()
+    }
+    finding_json.push(f.to_json())
+  }
   Json::object({
     "format": Json::string(self.format),
     "issuer_alg": Json::string(self.issuer_alg),
@@ -129,19 +140,9 @@ pub fn AuditReport::to_json(self : AuditReport) -> Json {
     ),
     "processed_payload": Json::object(self.processed_payload),
     "disclosures": Json::array(disc_json),
-    "findings": Json::array(self.findings.map(fn(f) { f.to_json() })),
-    "error_count": Json::number(
-      self.findings
-      .filter(fn(f) { f.severity == AuditSeverity::Error })
-      .length()
-      .to_double(),
-    ),
-    "warning_count": Json::number(
-      self.findings
-      .filter(fn(f) { f.severity == AuditSeverity::Warning })
-      .length()
-      .to_double(),
-    ),
+    "findings": Json::array(finding_json),
+    "error_count": Json::number(error_count.to_double()),
+    "warning_count": Json::number(warning_count.to_double()),
   })
 }
 

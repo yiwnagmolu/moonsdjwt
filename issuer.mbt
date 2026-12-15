@@ -14,12 +14,25 @@ pub(all) enum SaltSource {
 priv struct SaltGen {
   source : SaltSource
   mut index : Int32
-  entropy_tag : String
+  entropy_fn : () -> String
+  mut cached_tag : String?
 }
 
 ///|
-fn SaltGen::new(source : SaltSource, entropy_tag : String) -> SaltGen {
-  { source, index: 0, entropy_tag, }
+fn SaltGen::new(source : SaltSource, entropy_fn : () -> String) -> SaltGen {
+  { source, index: 0, entropy_fn, cached_tag: None, }
+}
+
+///|
+fn SaltGen::tag(self : SaltGen) -> String {
+  match self.cached_tag {
+    Some(t) => t
+    None => {
+      let t = (self.entropy_fn)()
+      self.cached_tag = Some(t)
+      t
+    }
+  }
 }
 
 ///|
@@ -35,7 +48,7 @@ fn SaltGen::next_salt(self : SaltGen) -> String raise SdJwtError {
             ":" +
             idx.to_string() +
             ":" +
-            self.entropy_tag
+            self.tag()
           let digest = @crypto.sha256(@utf8.encode(seed_str[:])[:])
           @crypto.base64url_encode(digest[0:16])
         }
@@ -70,7 +83,7 @@ fn SaltGen::next_decoy(self : SaltGen, hash_alg : HashAlg) -> String {
             ":" +
             idx.to_string() +
             ":" +
-            self.entropy_tag
+            self.tag()
           @crypto.sha256(@utf8.encode(seed_str[:])[:])
         }
       }
@@ -529,8 +542,9 @@ pub fn issue_sd_jwt(
       }
     None => ()
   }
-  let entropy_tag = Json::object(working).stringify()
-  let salts = SaltGen::new(salt_source, entropy_tag)
+  let salts = SaltGen::new(salt_source, fn() {
+    Json::object(working).stringify()
+  })
   let disclosures : Array[Disclosure] = []
   let payload = transform_object(
     working,

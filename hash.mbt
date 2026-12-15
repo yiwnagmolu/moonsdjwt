@@ -89,12 +89,23 @@ pub fn compute_presentation_sd_hash(
   issuer_jwt : String,
   disclosures : Array[Disclosure],
 ) -> String {
-  let sb = StringBuilder()
-  sb.write_string(issuer_jwt)
-  sb.write_char('~')
+  let mut total_len = issuer_jwt.length() + 1
   for d in disclosures {
-    sb.write_string(d.encoded)
-    sb.write_char('~')
+    total_len += d.encoded.length() + 1
   }
-  alg.hash_ascii_b64url(sb.to_string()[:])
+  let buf = FixedArray::make(total_len, b'~')
+  let mut pos = 0
+  for i in 0..<issuer_jwt.length() {
+    buf[pos + i] = issuer_jwt[i].to_byte()
+  }
+  pos += issuer_jwt.length() + 1
+  for d in disclosures {
+    let enc = d.encoded
+    for i in 0..<enc.length() {
+      buf[pos + i] = enc[i].to_byte()
+    }
+    pos += enc.length() + 1
+  }
+  let digest = alg.hash_bytes(Bytes::from_array(buf)[:])
+  @crypto.base64url_encode(digest[:])
 }
