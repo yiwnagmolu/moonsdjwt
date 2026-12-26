@@ -71,13 +71,14 @@ fn run_eudi_pid_demo() -> Unit raise {
 
   // 4. Online Merchant Verifier checks signature, KB-JWT, audience, nonce, typ, and claims
   let policy : @sdjwt.VerificationPolicy = {
-    ..@sdjwt.VerificationPolicy::default(),
-    require_key_binding: true,
-    expected_aud: Some("https://shop.example.eu"),
-    expected_nonce: Some("age-check-2026"),
+    ..@sdjwt.VerificationPolicy::for_key_binding(
+      aud="https://shop.example.eu",
+      nonce="age-check-2026",
+      now=1735000120L,
+      max_age_seconds=300L,
+      leeway_seconds=2L,
+    ),
     expected_typ: Some("dc+sd-jwt"),
-    now: Some(1735000120L),
-    kb_max_age_seconds: Some(300L),
     required_claims: ["vct", "age_equal_or_over"],
   }
   let verified = @sdjwt.verify_presentation(

@@ -423,6 +423,17 @@ test "CLI key binding age requires a clock and a bound presentation" {
   )
   assert_eq(no_clock.exit_code, 2)
   assert_true(no_clock.stderr.contains("--now"))
+  let wrong_nonce = run_cli_args(
+    [
+      "verify", bound, "--issuer-jwk", public_key, "--nonce", "other-challenge",
+      "--json",
+    ][:],
+  )
+  assert_eq(wrong_nonce.exit_code, 1)
+  assert_eq(wrong_nonce.stdout, "")
+  assert_true(wrong_nonce.stderr.contains("'nonce' mismatch"))
+  assert_false(wrong_nonce.stderr.contains("other-challenge"))
+  assert_false(wrong_nonce.stderr.contains("test"))
   for
     (token, now, code) in [
       (issued.compact, "1030", 1),
@@ -442,4 +453,78 @@ test "CLI key binding age requires a clock and a bound presentation" {
       assert_true(result.stdout.contains("\"key_binding_verified\": true"))
     }
   }
+}
+
+///|
+test "CLI binding options require a KB-JWT in every serialization" {
+  let key = @jws.PrivateJwk::parse(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}"[:],
+  )
+  let public_key = key.to_public().to_json()
+  let jwk = public_key.stringify()
+  let jwks = Json::object({ "keys": Json::array([public_key]) }).stringify()
+  let pres = @sdjwt.issue_sd_jwt(
+    { "iss": Json::string("issuer") },
+    @sdjwt.ClaimFrame::new(),
+    @jws.JwkSigner::new(key),
+  ).to_presentation()
+  for
+    token in [
+      pres.to_compact(),
+      pres.to_flattened_jws_json().stringify(),
+      pres.to_general_jws_json().stringify(),
+    ] {
+    for
+      (flag, expected) in [
+        ("--aud", "shop"),
+        ("--nonce", "challenge"),
+        ("--holder-jwk", jwk),
+        ("--holder-jwks", jwks),
+      ] {
+      let rejected = run_cli_args(
+        ["verify", token, "--issuer-jwk", jwk, flag, expected, "--json"][:],
+      )
+      assert_eq(rejected.exit_code, 1)
+      assert_eq(rejected.stdout, "")
+      assert_true(rejected.stderr.contains("KeyBindingRequired"))
+    }
+  }
+}
+
+///|
+test "CLI leeway only applies with a clock and does not force key binding" {
+  let key = @jws.PrivateJwk::parse(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}"[:],
+  )
+  let jwk = key.to_public().to_json().stringify()
+  let token = @sdjwt.issue_sd_jwt(
+      { "exp": Json::number(100.0) },
+      @sdjwt.ClaimFrame::new(),
+      @jws.JwkSigner::new(key),
+    ).compact
+  for
+    (leeway, code) in [
+      ("0", 1),
+      ("1", 1),
+      ("2", 0),
+      ("-1", 2),
+      ("9223372036854775808", 2),
+      ("2.5", 2),
+    ] {
+    let result = run_cli_args(
+      [
+        "verify", token, "--issuer-jwk", jwk, "--leeway", leeway, "--now", "101",
+        "--json",
+      ][:],
+    )
+    assert_eq(result.exit_code, code)
+    if code != 0 {
+      assert_eq(result.stdout, "")
+    }
+  }
+  let no_clock = run_cli_args(
+    ["verify", token, "--issuer-jwk", jwk, "--leeway", "2"][:],
+  )
+  assert_eq(no_clock.exit_code, 2)
+  assert_true(no_clock.stderr.contains("--now"))
 }

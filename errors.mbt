@@ -20,6 +20,7 @@ pub(all) suberror SdJwtError {
   InvalidDotsObject(String)
   InvalidSdArray(String)
   MaxDepthExceeded(Int32)
+  InvalidVerificationPolicy(String)
   KeyBindingRequired
   UnexpectedKeyBinding
   MissingHolderKey

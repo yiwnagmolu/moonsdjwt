@@ -596,3 +596,130 @@ test "claim checks use exact strings and only disclosed array members" {
   let none = @moonsdjwt.verify_presentation(empty[:], verifier)
   assert_false(none.check_claim("tools", ContainsString("db.query")))
 }
+
+///|
+test "issuer clock leeway includes nbf and excludes exp at the adjusted boundaries" {
+  let (priv_key, pub_key, _, _) = make_test_keys()
+  let token = @moonsdjwt.issue_sd_jwt(
+      { "nbf": Json::number(100.0), "exp": Json::number(200.0) },
+      @moonsdjwt.ClaimFrame::new(),
+      @jws.JwkSigner::new(priv_key),
+    ).compact
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  for
+    (now, skew, expected) in [
+      (97L, 2L, "early"),
+      (98L, 2L, "ok"),
+      (100L, 0L, "ok"),
+      (200L, 0L, "expired"),
+      (201L, 2L, "ok"),
+      (202L, 2L, "expired"),
+      (9223372036854775807L, 9223372036854775807L, "ok"),
+    ] {
+    let policy = {
+      ..@moonsdjwt.VerificationPolicy::default(),
+      now: Some(now),
+      leeway_seconds: skew,
+    }
+    let actual = try {
+      let _ = @moonsdjwt.verify_presentation(token[:], verifier, policy~)
+      "ok"
+    } catch {
+      @moonsdjwt.TokenNotYetValid(_) => "early"
+      @moonsdjwt.TokenExpired(_) => "expired"
+      err => raise err
+    }
+    assert_eq(actual, expected)
+  }
+}
+
+///|
+test "strict binding policy checks clock skew and age without signed overflow" {
+  let (priv_key, pub_key, holder_priv, holder_pub) = make_test_keys()
+  let token = @moonsdjwt.issue_sd_jwt(
+    { "iss": Json::string("issuer") },
+    @moonsdjwt.ClaimFrame::new(),
+    @jws.JwkSigner::new(priv_key),
+    holder_jwk=holder_pub,
+  )
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  let wallet = @moonsdjwt.HolderCredential::receive(token.compact[:], verifier)
+  let bound = wallet.present([], key_binding={
+    signer: @jws.JwkSigner::new(holder_priv),
+    aud: "shop",
+    nonce: "challenge",
+    iat: -1L,
+  })
+  let policy = @moonsdjwt.VerificationPolicy::for_key_binding(
+    aud="shop",
+    nonce="challenge",
+    now=0L,
+    max_age_seconds=10L,
+    leeway_seconds=2L,
+  )
+  assert_true(policy.require_key_binding)
+  assert_eq(policy.expected_aud, Some("shop"))
+  assert_eq(policy.expected_nonce, Some("challenge"))
+  for
+    (now, age, skew, expected) in [
+      (-4L, 10L, 2L, "future"),
+      (-3L, 10L, 2L, "ok"),
+      (11L, 10L, 2L, "ok"),
+      (12L, 10L, 2L, "expired"),
+      (9223372036854775807L, 10L, 0L, "expired"),
+      (9223372036854775807L, 9223372036854775807L, 1L, "ok"),
+    ] {
+    let actual = try {
+      let result = @moonsdjwt.verify_presentation(bound[:], verifier, policy={
+        ..policy,
+        now: Some(now),
+        kb_max_age_seconds: Some(age),
+        leeway_seconds: skew,
+      })
+      assert_true(result.key_binding_verified)
+      "ok"
+    } catch {
+      @moonsdjwt.InvalidKbClaim(_) => "future"
+      @moonsdjwt.TokenExpired(_) => "expired"
+      err => raise err
+    }
+    assert_eq(actual, expected)
+  }
+}
+
+///|
+test "invalid timing policies and out-of-range issuer dates are rejected" {
+  let (priv_key, pub_key, _, _) = make_test_keys()
+  let token = @moonsdjwt.issue_sd_jwt(
+      { "exp": Json::number(1.0e30) },
+      @moonsdjwt.ClaimFrame::new(),
+      @jws.JwkSigner::new(priv_key),
+    ).compact
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  let base = @moonsdjwt.VerificationPolicy::default()
+  for
+    policy in [
+      { ..base, leeway_seconds: -1L, now: Some(0L), },
+      { ..base, leeway_seconds: 1L, },
+      { ..base, kb_max_age_seconds: Some(-1L), now: Some(0L), },
+      { ..base, kb_max_age_seconds: Some(30L), },
+    ] {
+    try {
+      let _ = @moonsdjwt.verify_presentation(token[:], verifier, policy~)
+      fail("expected a policy error")
+    } catch {
+      @moonsdjwt.InvalidVerificationPolicy(_) => ()
+      err => raise err
+    }
+  }
+  try {
+    let _ = @moonsdjwt.verify_presentation(token[:], verifier, policy={
+      ..base,
+      now: Some(0L),
+    })
+    fail("an out-of-range timestamp must not be converted to Int64")
+  } catch {
+    @moonsdjwt.InvalidJson(_) => ()
+    err => raise err
+  }
+}

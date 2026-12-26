@@ -36,6 +36,28 @@ pub fn VerificationPolicy::default() -> VerificationPolicy {
 }
 
 ///|
+/// Require a KB-JWT bound to a verifier challenge, with an explicit clock and
+/// maximum age. All times are in seconds. The verifier checks the policy
+/// before using any time offsets.
+pub fn VerificationPolicy::for_key_binding(
+  aud~ : String,
+  nonce~ : String,
+  now~ : Int64,
+  max_age_seconds~ : Int64,
+  leeway_seconds~ : Int64 = 0L,
+) -> VerificationPolicy {
+  {
+    ..VerificationPolicy::default(),
+    require_key_binding: true,
+    expected_aud: Some(aud),
+    expected_nonce: Some(nonce),
+    now: Some(now),
+    kb_max_age_seconds: Some(max_age_seconds),
+    leeway_seconds,
+  }
+}
+
+///|
 /// Result returned after successful RFC 9901 §7.1 / §7.3 verification.
 pub struct VerifiedPresentation {
   issuer_header : Map[String, Json]
@@ -266,11 +288,15 @@ fn parse_numeric_epoch(
 ) -> Int64 raise SdJwtError {
   match val {
     Number(n, ..) => {
-      if !n.is_finite() {
+      if !n.is_finite() ||
+        n < -9223372036854775808.0 ||
+        n >= 9223372036854775808.0 {
         if as_kb {
-          raise InvalidKbClaim("KB-JWT '" + claim + "' must be a finite number")
+          raise InvalidKbClaim(
+            "KB-JWT '" + claim + "' outside supported time range",
+          )
         } else {
-          raise InvalidJson("JWT '" + claim + "' must be a finite number")
+          raise InvalidJson("JWT '" + claim + "' outside supported time range")
         }
       }
       n.to_int64()
@@ -285,6 +311,18 @@ fn parse_numeric_epoch(
 }
 
 ///|
+// A nonnegative distance between two signed timestamps can span all 64
+// bits. Compare it to the allowance without adding to a signed timestamp.
+fn compare_elapsed(end : Int64, start : Int64, allowance : UInt64) -> Int32 {
+  if end < start {
+    return -1
+  }
+  (end.reinterpret_as_uint64() - start.reinterpret_as_uint64()).compare(
+    allowance,
+  )
+}
+
+///|
 fn check_temporal_claims(
   payload : Map[String, Json],
   policy : VerificationPolicy,
@@ -292,10 +330,11 @@ fn check_temporal_claims(
   match policy.now {
     None => ()
     Some(now) => {
+      let leeway = policy.leeway_seconds.reinterpret_as_uint64()
       match payload.get("exp") {
         Some(v) => {
           let exp = parse_numeric_epoch(v, "exp", as_kb=false)
-          if now >= exp + policy.leeway_seconds {
+          if compare_elapsed(now, exp, leeway) >= 0 {
             raise TokenExpired(
               "token expired at " +
               exp.to_string() +
@@ -310,7 +349,7 @@ fn check_temporal_claims(
       match payload.get("nbf") {
         Some(v) => {
           let nbf = parse_numeric_epoch(v, "nbf", as_kb=false)
-          if now + policy.leeway_seconds < nbf {
+          if compare_elapsed(nbf, now, leeway) > 0 {
             raise TokenNotYetValid(
               "token not valid before " +
               nbf.to_string() +
@@ -336,6 +375,20 @@ fn verify_parsed_sd_jwt_presentation(
 ) -> VerifiedPresentation raise SdJwtError {
   // RFC 9901 §7.3 Steps 1-2 & §9.5: policy decision happens before looking at
   // whether a KB-JWT was supplied.
+  if policy.leeway_seconds < 0L {
+    raise InvalidVerificationPolicy("leeway_seconds must be non-negative")
+  }
+  if policy.leeway_seconds > 0L && policy.now is None {
+    raise InvalidVerificationPolicy("leeway_seconds requires now")
+  }
+  if policy.kb_max_age_seconds is Some(age) {
+    if age < 0L {
+      raise InvalidVerificationPolicy("kb_max_age_seconds must be non-negative")
+    }
+    if policy.now is None {
+      raise InvalidVerificationPolicy("kb_max_age_seconds requires now")
+    }
+  }
   if policy.require_key_binding && pres.kb_jwt is None {
     raise KeyBindingRequired
   }
@@ -437,12 +490,18 @@ fn verify_parsed_sd_jwt_presentation(
     }
     match policy.now {
       Some(now) => {
-        if iat > now + policy.leeway_seconds {
+        let leeway = policy.leeway_seconds.reinterpret_as_uint64()
+        if compare_elapsed(iat, now, leeway) > 0 {
           raise InvalidKbClaim("KB-JWT 'iat' is in the future")
         }
         match policy.kb_max_age_seconds {
           Some(max_age) =>
-            if now - iat > max_age + policy.leeway_seconds {
+            if compare_elapsed(
+                now,
+                iat,
+                max_age.reinterpret_as_uint64() + leeway,
+              ) >
+              0 {
               raise TokenExpired("KB-JWT exceeded kb_max_age_seconds")
             }
           None => ()
@@ -476,13 +535,7 @@ fn verify_parsed_sd_jwt_presentation(
     match policy.expected_nonce {
       Some(expected) =>
         if nonce != expected {
-          raise InvalidKbClaim(
-            "KB-JWT 'nonce' mismatch: expected '" +
-            expected +
-            "', got '" +
-            nonce +
-            "'",
-          )
+          raise InvalidKbClaim("KB-JWT 'nonce' mismatch")
         }
       None => ()
     }

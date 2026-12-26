@@ -315,7 +315,9 @@ function testNodeIssueVerifiedByMoonBitAndTamperRejection(runner, artifact) {
     "--now",
     "1735100020",
     "--kb-max-age",
-    "300",
+    "8",
+    "--leeway",
+    "2",
     "--require-string",
     "department",
     "security",
@@ -332,6 +334,15 @@ function testNodeIssueVerifiedByMoonBitAndTamperRejection(runner, artifact) {
   assert.equal(verifyJson.disclosed_count, 2);
   assert.equal(verifyJson.processed_payload.department, "security");
   assert.deepEqual(verifyJson.processed_payload.scopes, ["read:logs"]);
+
+  // A verifier expecting a challenge must reject an unbound presentation.
+  const unbound = runCli(runner, artifact, [
+    "verify", prefix, "--issuer-jwk", JSON.stringify(issuer.pubJwk),
+    "--nonce", "openssl-cross-check", "--json",
+  ], 1);
+  // Some moonrun versions route wasm-gc eprintln to stdout. Require only
+  // the rejection diagnostic on the two streams, with no credential output.
+  assert.equal(unbound.stdout + unbound.stderr, "Verification failed: KeyBindingRequired");
 
   const auditOut = runCli(runner, artifact, ["audit", fullToken, "--strict", "--json"]);
   const auditJson = JSON.parse(auditOut.stdout);

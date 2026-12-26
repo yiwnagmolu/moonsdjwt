@@ -61,13 +61,13 @@ fn make_presentation(selection : String) -> Json raise {
 ///|
 fn check_presentation(token : String, replay : Bool) -> Json raise {
   let policy : @sdjwt.VerificationPolicy = {
-    ..@sdjwt.VerificationPolicy::default(),
-    require_key_binding: true,
-    expected_aud: Some(if replay { "https://other.example" } else { shop }),
-    expected_nonce: Some(challenge),
+    ..@sdjwt.VerificationPolicy::for_key_binding(
+      aud=if replay { "https://other.example" } else { shop },
+      nonce=challenge,
+      now=1735000120L,
+      max_age_seconds=300L,
+    ),
     expected_typ: Some("demo+sd-jwt"),
-    now: Some(1735000120L),
-    kb_max_age_seconds: Some(300L),
   }
   let result = @sdjwt.verify_presentation(
     token[:],

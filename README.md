@@ -9,7 +9,7 @@
 
 ## 亲手试试 · 证明已满 18 岁，保留生日隐私
 
-**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.6/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
+**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.7/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
 
 下载后用浏览器打开。签发方已签署“已满 18 岁”这一独立声明，商户可以直接核验它，无需知道生日。
 
@@ -129,10 +129,13 @@ fn flow_example() -> Unit raise {
 
   // 3) Verifier 验证签发方签名、KB-JWT、受众/随机数绑定并重建已披露 JSON Payload
   let policy : @sdjwt.VerificationPolicy = {
-    ..@sdjwt.VerificationPolicy::default(),
-    require_key_binding: true,
-    expected_aud: Some("https://rp.example"),
-    expected_nonce: Some("nonce-123"),
+    ..@sdjwt.VerificationPolicy::for_key_binding(
+      aud="https://rp.example",
+      nonce="nonce-123",
+      now=1735000120L,
+      max_age_seconds=30L,
+      leeway_seconds=2L,
+    ),
     expected_typ: Some("dc+sd-jwt"),
   }
   let verified = @sdjwt.verify_presentation(presentation[:], iss_verifier, policy~)
@@ -197,6 +200,7 @@ moon run cmd/main -- present "<SD-JWT-OR-JSON>" \
 moon run cmd/main -- verify "<SD-JWT+KB>" \
   --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
   --signature-index 0 --require-kb --aud https://rp.example --nonce req-1 \
+  --now 1735000120 --kb-max-age 30 --leeway 2 \
   --require-string iss https://issuer.example --require-true age_equal_or_over.18 --json
 
 # 4. 离线安全审计（同样支持 General 多签名的 --signature-index；--strict 下存在 Warning 也返回退出码 1）
@@ -222,9 +226,17 @@ moon run cmd/main -- inspect "<SD-JWT+KB>" --signature-index 0 --json
 
 字符串匹配区分大小写，不转换类型。成员检查只看数组的直接元素。两个新参数各接收路径和值，均不能以 `--` 开头。检查失败时 CLI 不输出载荷。
 
-**从旧版本升级时留意时间参数。** CLI 使用 `--kb-max-age` 时会强制验证密钥绑定，并要求用 `--now` 传入当前 Unix 时间（秒）。例如，示例凭证的签发时间为 `1735000100`，可搭配 `--now 1735000120 --kb-max-age 30` 验证。缺少时间返回退出码 2，缺少 KB-JWT 或超龄返回退出码 1。直接调用库时请在 `VerificationPolicy` 中显式设置 `require_key_binding`、`now` 和 `kb_max_age_seconds`。
-
 库方法 `verified.require_path("items[0].code")` 返回验证后载荷里的 JSON 值。数组下标从 0 开始，指向移除未披露元素后的数组。若只出示原数组第二项，它在验证结果中的下标为 0。路径不支持通配符或转义。字段缺失时抛出 `MissingRequiredClaim`，路径语法错误时抛出 `InvalidClaimPath`，对应 CLI 退出码 1 和 2。
+
+### 密钥绑定与时间校验
+
+从 v0.1.7 起，CLI `verify` 指定 `--aud`、`--nonce`、`--holder-jwk`、`--holder-jwks` 或 `--kb-max-age` 中任一项都会要求 KB-JWT。缺少绑定或验证失败时返回退出码 1。仅验证普通 SD-JWT 时请省略这些参数和 `--require-kb`。
+
+`--now` 传入当前 Unix 时间（秒）。`--leeway` 允许非负整数秒的时钟偏差，默认值为 0。它适用于签发方的 `exp`、`nbf` 和持有者的 `iat`、绑定有效期。单独设置时钟偏差不会要求 KB-JWT。`--leeway` 和 `--kb-max-age` 都需要 `--now`，缺少时返回退出码 2。
+
+例如，绑定于第 100 秒签发，最大有效期为 30 秒，容差为 2 秒。仅考虑绑定时间时，第 98 至 132 秒均可通过，第 133 秒拒绝。签发方凭证另有到期边界，达到 `exp + leeway` 即过期。
+
+库调用可使用上文的 `VerificationPolicy::for_key_binding` 同时要求密钥绑定、受众、挑战值和时间检查。手动构造策略时，`expected_aud` 和 `expected_nonce` 只约束被验证的 KB-JWT，仍需显式启用 `require_key_binding` 才能拒绝无绑定的凭证。示例使用固定时间和挑战值，实际接入时应由验证方提供当前时间和本次请求的挑战值。
 
 ### 检查 Agent 工具权限
 

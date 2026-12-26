@@ -46,6 +46,7 @@ pub(all) suberror SdJwtError {
   InvalidDotsObject(String)
   InvalidSdArray(String)
   MaxDepthExceeded(Int32)
+  InvalidVerificationPolicy(String)
   KeyBindingRequired
   UnexpectedKeyBinding
   MissingHolderKey
@@ -253,6 +254,7 @@ pub(all) struct VerificationPolicy {
   max_depth : Int32
 }
 pub fn VerificationPolicy::default() -> Self
+pub fn VerificationPolicy::for_key_binding(aud~ : String, nonce~ : String, now~ : Int64, max_age_seconds~ : Int64, leeway_seconds? : Int64) -> Self
 
 pub struct VerifiedPresentation {
   issuer_header : Map[String, @json.Json]
