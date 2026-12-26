@@ -9,7 +9,7 @@
 
 ## 亲手试试 · 证明已满 18 岁，保留生日隐私
 
-**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.3/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
+**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.4/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
 
 下载后用浏览器打开。签发方已签署“已满 18 岁”这一独立声明，商户可以直接核验它，无需知道生日。
 

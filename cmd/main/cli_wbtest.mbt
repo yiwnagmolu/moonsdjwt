@@ -240,7 +240,8 @@ test "CLI parses decimal Int64 boundaries without wrapping" {
   assert_eq(parse_int64_str("010"), Some(10L))
   for
     value in [
-      "", "-", "+1", "1_0", "0x10", " 1", "9223372036854775808", "-9223372036854775809",
+      "", "-", "+1", "1_0", "0x10", "-0b10", "0o10", " 1", "9223372036854775808",
+      "-9223372036854775809",
     ] {
     assert_eq(parse_int64_str(value), None)
   }

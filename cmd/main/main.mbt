@@ -6,7 +6,7 @@ pub(all) struct CliOutcome {
 }
 
 ///|
-let cli_version : String = "moonsdjwt 0.1.3"
+let cli_version : String = "moonsdjwt 0.1.4"
 
 ///|
 fn usage_text() -> String {
@@ -117,10 +117,13 @@ fn render_presentation_format(
 ///|
 fn parse_int64_str(s : String) -> Int64? {
   // Preserve the CLI's decimal grammar while checking overflow before narrowing.
-  if s.has_prefix("+") || s.contains("_") {
-    return None
+  let start = if s.has_prefix("-") { 1 } else { 0 }
+  for ch in s.clamped_view(start~, end=s.length()) {
+    if ch < '0' || ch > '9' {
+      return None
+    }
   }
-  Some(@string.parse_int64(s[:], base=10)) catch {
+  Some(@string.parse_int64(s[:])) catch {
     _ => None
   }
 }
