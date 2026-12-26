@@ -48,6 +48,12 @@ jobs:
             node tests/differential_node_test.mjs moonrun "_build/${{ matrix.target }}/release/build/cmd/main/main.wasm"
           fi
 
+      - name: Build and test the offline playground
+        if: matrix.target == 'js'
+        run: |
+          node examples/playground/build.mjs
+          node tests/playground_test.mjs
+
       - name: Run benchmark smoke suite
         env:
           MOON_TARGET: ${{ matrix.target }}

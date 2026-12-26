@@ -1,0 +1,8 @@
+import {
+  "yiwnagmolu/moonsdjwt" @sdjwt,
+  "yiwnagmolu/moonsdjwt/jws",
+}
+
+options(
+  link: { "js": { "exports": [ "present", "verify" ], "format": "cjs" } },
+)

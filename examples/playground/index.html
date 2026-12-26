@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>MoonSDJWT · 选择性披露演示</title>
+<style>
+*{box-sizing:border-box}
+:root{--blue:#344cdb;--ink:#162344;--gray:#586783;--line:#dbe1ed}
+body{margin:0;background:#f3f5fb;color:var(--ink);font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(1040px,92%);margin:auto;padding:26px 0 35px}
+header,section>div,.row,footer,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{border-bottom:1px solid var(--line);padding-bottom:18px;font-size:14px;color:var(--gray)}
+strong{display:flex;align-items:center;gap:10px;font-size:20px;color:var(--ink);letter-spacing:-.5px}
+strong svg{width:34px;height:34px}
+h1{font-size:clamp(26px,4vw,42px);margin:32px 0 5px;line-height:1.35;letter-spacing:-.03em}
+p{margin:0;color:var(--gray)}
+article{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:25px 0 16px}
+section,details{background:white;border:1px solid var(--line);border-radius:20px;padding:26px;min-width:0}
+section{display:flex;flex-direction:column}
+h2{font-size:21px;margin:0}
+small,footer,section p{font-size:14px}
+section p{margin:6px 0 16px}
+button,summary,label{cursor:pointer}
+button{font:inherit;font-size:14px;font-weight:600;background:#edf0ff;color:var(--blue);border:none;border-radius:9px;padding:9px 15px}
+button:hover{background:#dfe5ff}
+:focus-visible{outline:3px solid #ea9833;outline-offset:3px}
+#fields,#received{display:block;margin:0 0 20px}
+.row{min-height:49px;justify-content:flex-start;border-bottom:1px solid #e9ecf4;font-size:15px}
+.row:last-child{border:0}
+.row b{margin-left:auto;font-weight:600;overflow-wrap:anywhere;text-align:right}
+input{accent-color:var(--blue);width:19px;height:19px;margin:0 3px 0 0;cursor:pointer}
+label:hover{color:var(--blue)}
+.actions{justify-content:flex-start;margin-top:auto;flex-wrap:wrap}
+#merchant{background:#132248;color:white;border-color:#132248}
+#merchant p,#merchant small{color:#becbe6}
+#merchant .row{border-color:#2b3d65}
+#merchant .hidden{color:#a5b4d4}
+#merchant .hidden b{font-weight:400;font-size:14px}
+#status{color:#75eabb;background:#193e50;padding:5px 12px;border-radius:30px;font-size:14px}
+#merchant.rejected #status{background:#522f47;color:#ffbfaf}
+#merchant button{background:#344a78;color:white}
+#merchant button:hover{background:#435d94}
+#merchant .replay{background:#ffded3;color:#591d17}
+#merchant .replay:hover{background:#ffceba}
+#received:empty{margin:0}
+#reason{color:#ffd2bb;overflow-wrap:anywhere}
+details{padding:16px 24px;font-size:15px}
+summary{font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5fb;border-radius:10px;padding:16px;font:14px/1.6 Consolas,monospace}
+footer{margin:16px 3px 0;color:var(--gray);flex-wrap:wrap;font-size:13px}
+[hidden]{display:none}
+@media(max-width:780px){
+  article{grid-template-columns:1fr;gap:12px}
+  section{padding:19px}
+  main{padding-top:17px}
+  h1{margin-top:22px}
+  header,small{font-size:12px}
+  .row{font-size:14px}
+  .actions{gap:6px}
+  button{padding:10px 12px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <strong><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#344cdb"/><path fill="white" d="M22 7A13 13 0 1 0 33 23 11 11 0 0 1 22 7Z"/><path fill="#9ff2da" d="m29 6 1.8 5.2L36 13l-5.2 1.8L29 20l-1.8-5.2L22 13l5.2-1.8Z"/></svg>MoonSDJWT</strong>
+  <span>本地演示 · RFC 9901</span>
+</header>
+<h1>证明已满 18 岁，需要透露生日吗？</h1>
+<p>签发方已在凭证里确认年龄。勾选要出示的个人信息，看看商户能验证哪些内容。</p>
+<article>
+  <section>
+    <div><h2>我的钱包</h2><small id="count"></small></div>
+    <p>每次修改选择，钱包都会重新生成出示凭证。</p>
+    <div id="fields"></div>
+    <div class="actions">
+      <button id="age">仅证明年龄</button><button id="all">全选</button><button id="clear">清空</button>
+    </div>
+  </section>
+  <section id="merchant" aria-live="polite">
+    <div><h2 id="recipient">商户收到的内容</h2><b id="status"></b></div>
+    <p id="message"></p>
+    <div id="received"></div>
+    <p id="reason" hidden></p>
+    <div class="actions"><button id="replay">尝试向另一商户重放</button></div>
+  </section>
+</article>
+<details>
+  <summary>查看验证结果和 SD-JWT+KB 原文</summary>
+  <p>签发方标识（iss）和持有者公钥（cnf）始终随凭证出示。商户还需自行判断已验证的字段是否满足业务要求。</p>
+  <pre id="payload"></pre>
+  <b>出示凭证</b>
+  <pre id="compact"></pre>
+</details>
+<footer><span>仅使用虚构身份、公开测试密钥、固定时间和挑战值。请勿用于生产。</span><span>MoonBit · ES256 · SHA-256</span></footer>
+</main>
+<script>
+"use strict";
+const sdk = (() => {
+  const exports = {};
+  /* MOONBIT_BUNDLE */
+  return exports;
+})();
+const byId = id => document.getElementById(id);
+const names = {age_over_18:"已满 18 岁", name:"姓名", birthdate:"出生日期", city:"居住城市", nationality:"国籍"};
+const boxes = [];
+let token = "";
+let replay = false;
+
+function row(key, value, input) {
+  const item = document.createElement(input ? "label" : "div");
+  item.className = value === undefined ? "row hidden" : "row";
+  const text = document.createElement("b");
+  text.textContent = value === undefined ? "未披露" : value === true ? "是" : String(value);
+  if (input) item.append(input);
+  item.append(names[key], text);
+  return item;
+}
+
+function verify() {
+  const result = JSON.parse(sdk.verify(token, replay));
+  const accepted = Boolean(result.payload && result.bound);
+  byId("merchant").classList.toggle("rejected", !accepted);
+  byId("recipient").textContent = replay ? "另一商户" : "商户收到的内容";
+  byId("status").textContent = accepted ? "✓ 验签通过" : "验证拒绝";
+  byId("received").replaceChildren();
+  byId("reason").hidden = accepted;
+  byId("reason").textContent = result.error || "";
+  byId("message").textContent = accepted
+    ? "密钥绑定有效 · " + (result.payload.age_over_18 === true ? "已确认年满 18 岁" : "无法确认是否年满 18 岁")
+    : replay && result.error?.includes("'aud' mismatch")
+      ? "原凭证绑定了 shop.example。另一商户的地址不同，因此受众校验失败。"
+      : "无法验证此凭证。";
+  if (accepted) {
+    for (const key of Object.keys(names)) byId("received").append(row(key, result.payload[key]));
+  }
+  byId("payload").textContent = JSON.stringify(result.payload || result, null, 2);
+  byId("compact").textContent = token;
+  byId("replay").textContent = replay ? "返回原商户验证" : "尝试向另一商户重放";
+  byId("replay").classList.toggle("replay", replay);
+}
+
+function showPresentation(response, count) {
+  token = response.token;
+  replay = false;
+  byId("count").textContent = "已选 " + count + " / " + boxes.length + " 项";
+  verify();
+}
+function update(selection) {
+  if (selection) for (const box of boxes) box.checked = selection.includes(box.value);
+  const selected = boxes.filter(box => box.checked).map(box => box.value);
+  const response = JSON.parse(sdk.present(selected.join(",")));
+  if (response.error) throw new Error(response.error);
+  showPresentation(response, selected.length);
+}
+window.addEventListener("error", () => {
+  byId("status").textContent = "运行失败";
+  byId("received").replaceChildren();
+  byId("message").textContent = "请重新打开完整的演示文件。";
+  byId("payload").textContent = byId("compact").textContent = "";
+  byId("replay").disabled = true;
+});
+const initial = JSON.parse(sdk.present("age_over_18"));
+for (const key of Object.keys(names)) {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.value = key;
+  box.checked = key === "age_over_18";
+  box.addEventListener("change", () => update());
+  boxes.push(box);
+  byId("fields").append(row(key, initial.wallet[key], box));
+}
+byId("age").onclick = () => update(["age_over_18"]);
+byId("all").onclick = () => update(Object.keys(names));
+byId("clear").onclick = () => update([]);
+byId("replay").onclick = () => { replay = !replay; verify(); };
+showPresentation(initial, 1);
+</script>
+</body>
+</html>
