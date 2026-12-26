@@ -2,6 +2,17 @@
 
 每个版本的源码可通过仓库中的 `v<版本号>` 标签查看。
 
+## 0.1.3 · 2026-12-26
+
+### 新增
+
+- [离线交互演示](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.3/moonsdjwt-demo.html)将 MoonBit 编译为 JavaScript，打包成单个 HTML 文件。可选择 5 项个人信息、查看验签结果和凭证原文，并用同一凭证模拟跨商户重放。
+- [演示回归测试](tests/playground_test.mjs)覆盖 32 种字段组合及对应的受众校验，已接入 GitHub Actions 的 JS 任务。
+
+### 修复
+
+- CLI 拒绝超出 Int64 范围的时间戳和整数参数，防止溢出后被当成其他值。限制 `--decoys` 和 `--signature-index` 为非负 Int32，拒绝负数 `--kb-max-age`。无效参数返回退出码 2。
+
 ## 0.1.2 · 2026-12-15
 
 ### 新增

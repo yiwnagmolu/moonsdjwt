@@ -5,7 +5,21 @@
 
 > **IETF RFC 9901 Selective Disclosure for JSON Web Tokens (`SD-JWT`, `SD-JWT+KB`, Section 8 JWS JSON Serialization) in pure MoonBit — zero third-party module dependencies, cross-target (`wasm-gc` / `wasm` / `js`) portable, verified against official RFC 9901 test vectors and Node.js/OpenSSL.**
 
-`moonsdjwt` 是首个严格遵循 **IETF RFC 9901** 标准的纯 MoonBit 选择性披露 JWT（SD-JWT）协议栈。不依赖任何外部 FFI 或第三方 `mooncakes` 依赖包（仅使用 `moonbitlang/core`），完整覆盖签发（Issuer）、持有者裁剪与密钥绑定（Holder / `kb+jwt`）、多模式验证（Verifier / Compact & JWS JSON Serialization）以及离线安全审计（Section 9 Auditor）与命令行工具 `moonsdjwt`。
+`moonsdjwt` 是用纯 MoonBit 实现的 **RFC 9901 选择性披露 JWT** 协议库和命令行工具。签发方可以签发包含多个字段的凭证，持有者按需出示其中一部分，验证方可以核验签名和持有者密钥绑定。库只依赖 `moonbitlang/core`，支持离线结构审计。
+
+## 亲手试试 · 证明已满 18 岁，保留生日隐私
+
+**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.3/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
+
+下载后用浏览器打开。签发方已签署“已满 18 岁”这一独立声明，商户可以直接核验它，无需知道生日。
+
+1. 点击「全选」，再点「仅证明年龄」，对比商户收到的个人信息。
+2. 点击「清空」。签名仍然有效，但商户已无法确认年龄。
+3. 点击「尝试向另一商户重放」。同一份出示凭证会因接收方标识 `aud` 不匹配而被拒绝。
+
+![钱包只出示已满 18 岁的声明，商户未收到姓名、生日、城市和国籍](examples/playground/preview.png)
+
+签发、选择披露和验签都在浏览器本地执行。演示使用虚构身份、公开测试密钥、固定盐值种子、时间和挑战值，仅供学习。展开页面底部可查看完整验证结果，包括始终可见的签发方标识和持有者公钥。
 
 ---
 
@@ -191,6 +205,15 @@ moon run cmd/main -- inspect "<SD-JWT+KB>" --signature-index 0 --json
 ---
 
 ## 可运行示例
+
+在仓库根目录使用 MoonBit 和 Node.js 构建离线演示，然后用浏览器打开 `_build/moonsdjwt-demo.html`。
+
+```bash
+node examples/playground/build.mjs
+node tests/playground_test.mjs
+```
+
+也可以在终端运行以下两个场景。
 
 ```bash
 # 场景 1：EUDI 数字身份钱包最小年龄验证（dc+sd-jwt + 递归属性 + ES256）
