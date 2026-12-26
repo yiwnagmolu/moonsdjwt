@@ -2,6 +2,18 @@
 
 每个版本的源码可通过仓库中的 `v<版本号>` 标签查看。
 
+## 0.1.6 · 2026-12-26
+
+### 新增
+
+- `VerifiedPresentation::check_claim` 支持字段存在、布尔真值、字符串相等和数组字符串成员检查。
+- CLI `verify` 新增可重复组合的 `--require-string <path> <value>` 与 `--require-member <path> <value>`，对验证后的载荷做区分大小写的精确匹配。
+- Agent 示例按工具名检查 `fs.read` 与 `db.query`，并核对工作目录、数据库范围和只读标志。
+
+### 升级注意
+
+- CLI `verify --kb-max-age` 现在强制要求 KB-JWT 和 `--now <epoch>`，避免跳过时效校验。缺少时间参数返回退出码 2，缺少绑定或超龄返回退出码 1。库的 `VerificationPolicy` 默认行为保持不变。
+
 ## 0.1.5 · 2026-12-26
 
 ### 新增

@@ -324,3 +324,122 @@ test "CLI nested path checks distinguish presence from boolean true" {
     }
   }
 }
+
+///|
+test "CLI verifies tool membership and exact scope before printing claims" {
+  let key = @jws.PrivateJwk::parse(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}"[:],
+  )
+  let public_key = key.to_public().to_json().stringify()
+  let claims : Map[String, Json] = {
+    "scope": Json::object({ "schema": Json::string("analytics_ro") }),
+    "tools": Json::array([Json::string("db.query"), Json::string("fs.read")]),
+  }
+  let pres = @sdjwt.issue_sd_jwt(
+    claims,
+    @sdjwt.ClaimFrame::new(),
+    @jws.JwkSigner::new(key),
+  ).to_presentation()
+  for
+    token in [
+      pres.to_compact(),
+      pres.to_general_jws_json().stringify(),
+      pres.to_flattened_jws_json().stringify(),
+    ] {
+    let ok = run_cli_args(
+      [
+        "verify", token, "--issuer-jwk", public_key, "--require-member", "tools",
+        "fs.read", "--require-member", "tools", "db.query", "--require-string", "scope.schema",
+        "analytics_ro", "--json",
+      ][:],
+    )
+    assert_eq(ok.exit_code, 0)
+    assert_true(ok.stdout.contains("\"valid\": true"))
+    for
+      (flag, path, value, code) in [
+        ("--require-string", "scope.schema", "ANALYTICS_RO", 1),
+        ("--require-member", "tools", "mail.send", 1),
+        ("--require-member", "scope.schema", "analytics_ro", 1),
+        ("--require-string", "missing", "unused", 1),
+        ("--require-member", "tools[*]", "db.query", 2),
+      ] {
+      let denied = run_cli_args(
+        [
+          "verify", token, "--issuer-jwk", public_key, "--require-member", "tools",
+          "fs.read", flag, path, value, "--json",
+        ][:],
+      )
+      assert_eq(denied.exit_code, code)
+      assert_eq(denied.stdout, "")
+      assert_true(denied.stderr.contains(path))
+      assert_false(denied.stderr.contains(value))
+    }
+  }
+}
+
+///|
+test "CLI rejects missing claim check arguments" {
+  for flag in ["--require-string", "--require-member"] {
+    for
+      args in [
+        ["verify", flag],
+        ["verify", flag, "tools"],
+        ["verify", flag, "tools", "--json"],
+      ] {
+      let result = run_cli_args(args[:])
+      assert_eq(result.exit_code, 2)
+      assert_true(result.stderr.contains(flag))
+    }
+  }
+}
+
+///|
+test "CLI key binding age requires a clock and a bound presentation" {
+  let key = @jws.PrivateJwk::parse(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}"[:],
+  )
+  let holder = @jws.PrivateJwk::parse(
+    "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\"}"[:],
+  )
+  let public_key = key.to_public().to_json().stringify()
+  let issued = @sdjwt.issue_sd_jwt(
+    { "iss": Json::string("issuer") },
+    @sdjwt.ClaimFrame::new(),
+    @jws.JwkSigner::new(key),
+    holder_jwk=holder.to_public(),
+  )
+  let wallet = @sdjwt.HolderCredential::receive(
+    issued.compact[:],
+    @jws.JwkVerifier::new(key.to_public()),
+  )
+  let bound = wallet.present([], key_binding={
+    signer: @jws.JwkSigner::new(holder),
+    aud: "rp",
+    nonce: "test",
+    iat: 1000L,
+  })
+  let no_clock = run_cli_args(
+    ["verify", bound, "--issuer-jwk", public_key, "--kb-max-age", "30"][:],
+  )
+  assert_eq(no_clock.exit_code, 2)
+  assert_true(no_clock.stderr.contains("--now"))
+  for
+    (token, now, code) in [
+      (issued.compact, "1030", 1),
+      (bound, "1030", 0),
+      (bound, "1031", 1),
+    ] {
+    let result = run_cli_args(
+      [
+        "verify", token, "--issuer-jwk", public_key, "--kb-max-age", "30", "--now",
+        now, "--json",
+      ][:],
+    )
+    assert_eq(result.exit_code, code)
+    if code == 1 {
+      assert_eq(result.stdout, "")
+    } else {
+      assert_true(result.stdout.contains("\"key_binding_verified\": true"))
+    }
+  }
+}

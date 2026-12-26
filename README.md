@@ -9,7 +9,7 @@
 
 ## 亲手试试 · 证明已满 18 岁，保留生日隐私
 
-**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.5/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
+**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.6/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
 
 下载后用浏览器打开。签发方已签署“已满 18 岁”这一独立声明，商户可以直接核验它，无需知道生日。
 
@@ -197,7 +197,7 @@ moon run cmd/main -- present "<SD-JWT-OR-JSON>" \
 moon run cmd/main -- verify "<SD-JWT+KB>" \
   --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
   --signature-index 0 --require-kb --aud https://rp.example --nonce req-1 \
-  --require-path iss --require-true age_equal_or_over.18 --json
+  --require-string iss https://issuer.example --require-true age_equal_or_over.18 --json
 
 # 4. 离线安全审计（同样支持 General 多签名的 --signature-index；--strict 下存在 Warning 也返回退出码 1）
 moon run cmd/main -- audit "<SD-JWT+KB>" --signature-index 0 --strict --json
@@ -217,8 +217,28 @@ moon run cmd/main -- inspect "<SD-JWT+KB>" --signature-index 0 --json
 | `--require-claim 'a.b'` | 按原有规则查找名称为 `a.b` 的顶层字段 |
 | `--require-path 'a.b'` | 查找对象 `a` 中的字段 `b`，值为 `false` 或 `null` 也算存在 |
 | `--require-true 'a.b'` | 要求该值为 JSON 布尔值 `true`，拒绝字符串 `"true"` 和数字 `1` |
+| `--require-string db_scope.schema analytics_ro` | 要求该字段为字符串且完整匹配 `analytics_ro` |
+| `--require-member allowed_tools db.query` | 要求已披露的数组中有一个字符串元素完整匹配 `db.query` |
+
+字符串匹配区分大小写，不转换类型。成员检查只看数组的直接元素。两个新参数各接收路径和值，均不能以 `--` 开头。检查失败时 CLI 不输出载荷。
+
+**从旧版本升级时留意时间参数。** CLI 使用 `--kb-max-age` 时会强制验证密钥绑定，并要求用 `--now` 传入当前 Unix 时间（秒）。例如，示例凭证的签发时间为 `1735000100`，可搭配 `--now 1735000120 --kb-max-age 30` 验证。缺少时间返回退出码 2，缺少 KB-JWT 或超龄返回退出码 1。直接调用库时请在 `VerificationPolicy` 中显式设置 `require_key_binding`、`now` 和 `kb_max_age_seconds`。
 
 库方法 `verified.require_path("items[0].code")` 返回验证后载荷里的 JSON 值。数组下标从 0 开始，指向移除未披露元素后的数组。若只出示原数组第二项，它在验证结果中的下标为 0。路径不支持通配符或转义。字段缺失时抛出 `MissingRequiredClaim`，路径语法错误时抛出 `InvalidClaimPath`，对应 CLI 退出码 1 和 2。
+
+### 检查 Agent 工具权限
+
+假设 Agent 只出示了原权限列表中的第二项 `db.query`，重建后的下标会变成 0。[数据库服务示例](examples/agent_delegation/main.mbt)按工具名查找，并同时核对数据库范围和只读标志。
+
+```moonbit
+guard db_verified.check_claim("allowed_tools", ContainsString("db.query")) &&
+  db_verified.check_claim("db_scope.schema", StringEquals("analytics_ro")) &&
+  db_verified.check_claim("db_scope.read_only", IsTrue) else {
+  fail("未满足只读查询要求")
+}
+```
+
+`check_claim` 也支持 `Present`。路径异常或字段缺失时沿用 `require_path` 的错误，字段存在但类型或值不匹配时返回 `false`。这些检查只针对当前出示的内容，无法据此推断原始凭证还拥有何种权限。
 
 ## 可运行示例
 

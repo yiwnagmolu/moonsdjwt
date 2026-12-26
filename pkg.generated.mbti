@@ -106,6 +106,13 @@ pub fn AuditSeverity::label(Self) -> String
 pub fn AuditSeverity::not_equal(Self, Self) -> Bool
 pub fn AuditSeverity::to_repr(Self) -> @debug.Repr
 
+pub(all) enum ClaimCheck {
+  Present
+  IsTrue
+  StringEquals(String)
+  ContainsString(String)
+}
+
 pub(all) struct ClaimFrame {
   conceal : Map[String, Bool]
   nested_objects : Map[String, ClaimFrame]
@@ -261,6 +268,7 @@ pub struct VerifiedPresentation {
   key_binding_verified : Bool
   holder_jwk : @jws.PublicJwk?
 }
+pub fn VerifiedPresentation::check_claim(Self, String, ClaimCheck) -> Bool raise SdJwtError
 pub fn VerifiedPresentation::require_path(Self, String) -> @json.Json raise SdJwtError
 
 // Type aliases

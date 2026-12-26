@@ -102,6 +102,26 @@ fn run_agent_delegation_demo() -> Unit raise {
     policy=db_policy,
   )
 
+  // Array positions change as undisclosed elements are removed. Check the
+  // requested permission by name rather than assuming an issuance-time index.
+  guard fs_verified.check_claim("allowed_tools", ContainsString("fs.read")) &&
+    fs_verified.check_claim(
+      "workspace_root",
+      StringEquals("/srv/projects/checkout"),
+    ) else {
+    fail("missing permission to read the checkout workspace")
+  }
+  guard db_verified.check_claim("allowed_tools", ContainsString("db.query")) &&
+    db_verified.check_claim("db_scope.schema", StringEquals("analytics_ro")) &&
+    db_verified.check_claim("db_scope.read_only", IsTrue) else {
+    fail("missing permission to query the read-only analytics schema")
+  }
+  if fs_verified.check_claim("allowed_tools", ContainsString("db.query")) ||
+    db_verified.check_claim("allowed_tools", ContainsString("fs.read")) ||
+    fs_verified.check_claim("allowed_tools", ContainsString("mail.send")) ||
+    db_verified.check_claim("allowed_tools", ContainsString("mail.send")) {
+    fail("an unrelated tool permission was disclosed")
+  }
   if fs_verified.processed_payload.contains("user_email") ||
     db_verified.processed_payload.contains("user_email") {
     fail("sensitive user_email leaked to an MCP tool server")
@@ -138,6 +158,9 @@ fn run_agent_delegation_demo() -> Unit raise {
     "):",
   )
   println(Json::object(db_verified.processed_payload).stringify(indent=2))
+  println(
+    "Tool and scope checks passed. Neither presentation grants mail.send.",
+  )
   println("Cross-audience replay blocked: " + replay_blocked.to_string())
 }
 

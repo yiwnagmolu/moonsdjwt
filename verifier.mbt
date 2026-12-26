@@ -92,6 +92,37 @@ pub fn VerifiedPresentation::require_path(
 }
 
 ///|
+/// Conditions on a single verified claim. ContainsString matches a direct
+/// string element of an array, never a substring or a nested element.
+pub(all) enum ClaimCheck {
+  Present
+  IsTrue
+  StringEquals(String)
+  ContainsString(String)
+}
+
+///|
+/// Check a verified claim with exact, case-sensitive comparison and no type
+/// coercion. Missing or malformed paths raise the same errors as require_path.
+/// A present value of the wrong type returns false. Present accepts JSON null.
+pub fn VerifiedPresentation::check_claim(
+  self : VerifiedPresentation,
+  path : String,
+  check : ClaimCheck,
+) -> Bool raise SdJwtError {
+  let value = self.require_path(path)
+  match check {
+    Present => true
+    IsTrue => value is True
+    StringEquals(expected) => value is String(actual) && actual == expected
+    ContainsString(expected) => {
+      guard value is Array(items) else { return false }
+      items.any(fn(item) { item is String(actual) && actual == expected })
+    }
+  }
+}
+
+///|
 priv struct ReconstructState {
   disc_map : Map[String, Disclosure]
   seen_digests : Map[String, Bool]

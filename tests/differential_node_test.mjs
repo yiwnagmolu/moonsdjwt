@@ -316,6 +316,12 @@ function testNodeIssueVerifiedByMoonBitAndTamperRejection(runner, artifact) {
     "1735100020",
     "--kb-max-age",
     "300",
+    "--require-string",
+    "department",
+    "security",
+    "--require-member",
+    "scopes",
+    "read:logs",
     "--json",
   ]);
   const verifyJson = JSON.parse(verifyOut.stdout);

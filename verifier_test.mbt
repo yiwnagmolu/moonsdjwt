@@ -550,3 +550,49 @@ test "issuance rejects array index overflow" {
     err => raise err
   }
 }
+
+///|
+test "claim checks use exact strings and only disclosed array members" {
+  let (priv_key, pub_key, _, _) = make_test_keys()
+  let claims : Map[String, Json] = {
+    "tools": Json::array([Json::string("fs.read"), Json::string("db.query")]),
+    "scope": Json::object({
+      "name": Json::string("数据 分析"),
+      "active": Json::boolean(true),
+      "optional": Json::null(),
+    }),
+    "mixed": Json::array([
+      Json::number(1.0),
+      Json::array([Json::string("nested")]),
+      Json::string("ok"),
+    ]),
+  }
+  let issued = @moonsdjwt.issue_sd_jwt(
+    claims,
+    @moonsdjwt.ClaimFrame::from_paths(["tools[*]"]),
+    @jws.JwkSigner::new(priv_key),
+  )
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  let wallet = @moonsdjwt.HolderCredential::receive(issued.compact[:], verifier)
+  let partial = wallet.present(["tools[1]"])
+  let result = @moonsdjwt.verify_presentation(partial[:], verifier)
+  assert_true(result.check_claim("tools", ContainsString("db.query")))
+  assert_true(result.check_claim("tools[0]", StringEquals("db.query")))
+  for rejected in ["fs.read", "query", "db.QUERY", "db.query ", "db.*"] {
+    assert_false(result.check_claim("tools", ContainsString(rejected)))
+  }
+  assert_true(result.check_claim("scope.name", StringEquals("数据 分析")))
+  assert_false(
+    result.check_claim("scope.name", ContainsString("数据 分析")),
+  )
+  assert_true(result.check_claim("scope.optional", Present))
+  assert_true(result.check_claim("scope.active", IsTrue))
+  assert_false(result.check_claim("scope.active", StringEquals("true")))
+  assert_false(result.check_claim("tools", StringEquals("db.query")))
+  assert_false(result.check_claim("mixed", ContainsString("1")))
+  assert_false(result.check_claim("mixed", ContainsString("nested")))
+  assert_true(result.check_claim("mixed", ContainsString("ok")))
+  let empty = wallet.present([])
+  let none = @moonsdjwt.verify_presentation(empty[:], verifier)
+  assert_false(none.check_claim("tools", ContainsString("db.query")))
+}
