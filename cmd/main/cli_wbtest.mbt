@@ -229,3 +229,38 @@ test "CLI --signature-index multi-signature JWS JSON and inspect disclosed paths
   )
   assert_eq(bad_idx.exit_code, 2)
 }
+
+///|
+test "CLI parses decimal Int64 boundaries without wrapping" {
+  assert_eq(parse_int64_str("9223372036854775807"), Some(9223372036854775807L))
+  assert_eq(
+    parse_int64_str("-9223372036854775808"),
+    Some(-9223372036854775808L),
+  )
+  assert_eq(parse_int64_str("010"), Some(10L))
+  for
+    value in [
+      "", "-", "+1", "1_0", "0x10", " 1", "9223372036854775808", "-9223372036854775809",
+    ] {
+    assert_eq(parse_int64_str(value), None)
+  }
+}
+
+///|
+test "CLI rejects out-of-range flags before processing a credential" {
+  for
+    (command, flag, value) in [
+      ("inspect", "--signature-index", "18446744073709551616"),
+      ("audit", "--signature-index", "2147483648"),
+      ("issue", "--decoys", "4294967296"),
+      ("verify", "--now", "9223372036854775808"),
+      ("verify", "--kb-max-age", "-1"),
+      ("present", "--iat", "-9223372036854775809"),
+    ] {
+    let result = run_cli_args([command, flag, value][:])
+    assert_eq(result.exit_code, 2)
+    assert_true(
+      result.stderr.contains("Invalid") && result.stderr.contains(flag),
+    )
+  }
+}

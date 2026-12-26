@@ -6,7 +6,7 @@ pub(all) struct CliOutcome {
 }
 
 ///|
-let cli_version : String = "moonsdjwt 0.1.2"
+let cli_version : String = "moonsdjwt 0.1.3"
 
 ///|
 fn usage_text() -> String {
@@ -116,28 +116,13 @@ fn render_presentation_format(
 
 ///|
 fn parse_int64_str(s : String) -> Int64? {
-  if s.is_empty() {
+  // Preserve the CLI's decimal grammar while checking overflow before narrowing.
+  if s.has_prefix("+") || s.contains("_") {
     return None
   }
-  let mut neg = false
-  let mut start = 0
-  if s.has_prefix("-") {
-    neg = true
-    start = 1
+  Some(@string.parse_int64(s[:], base=10)) catch {
+    _ => None
   }
-  if start >= s.length() {
-    return None
-  }
-  let mut acc = 0L
-  let sv = s.clamped_view(start~, end=s.length())
-  for ch in sv {
-    let c = ch.to_int()
-    if c < '0'.to_int() || c > '9'.to_int() {
-      return None
-    }
-    acc = acc * 10L + (c - '0'.to_int()).to_int64()
-  }
-  Some(if neg { -acc } else { acc })
 }
 
 ///|
@@ -437,12 +422,14 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
           match parse_int64_str(v) {
-            Some(n) => kb_max_age = Some(n)
-            None =>
+            Some(n) if n >= 0L => kb_max_age = Some(n)
+            _ =>
               return {
                 exit_code: 2,
                 stdout: "",
-                stderr: "Invalid integer for --kb-max-age: " + v + "\n",
+                stderr: "Invalid non-negative integer for --kb-max-age: " +
+                v +
+                "\n",
               }
           }
           i = next
@@ -602,7 +589,7 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
           match parse_int64_str(v) {
-            Some(n) if n >= 0L => decoys = n.to_int()
+            Some(n) if n >= 0L && n <= 2147483647L => decoys = n.to_int()
             _ =>
               return {
                 exit_code: 2,
