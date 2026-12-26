@@ -87,6 +87,7 @@ fn failure(err : Error) -> String {
 }
 
 ///|
+#export_name("present")
 pub fn present(selection : String) -> String {
   make_presentation(selection).stringify() catch {
     err => failure(err)
@@ -94,6 +95,7 @@ pub fn present(selection : String) -> String {
 }
 
 ///|
+#export_name("verify")
 pub fn verify(token : String, replay : Bool) -> String {
   check_presentation(token, replay).stringify() catch {
     err => failure(err)

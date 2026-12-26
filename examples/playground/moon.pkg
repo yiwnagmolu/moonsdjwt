@@ -3,6 +3,8 @@ import {
   "yiwnagmolu/moonsdjwt/jws",
 }
 
+pkgtype(kind: "foreign_library")
+
 options(
-  link: { "js": { "exports": [ "present", "verify" ], "format": "cjs" } },
+  link: { "js": { "format": "cjs" } },
 )
