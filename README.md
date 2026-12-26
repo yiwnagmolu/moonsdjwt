@@ -9,7 +9,7 @@
 
 ## 亲手试试 · 证明已满 18 岁，保留生日隐私
 
-**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.4/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
+**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.5/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
 
 下载后用浏览器打开。签发方已签署“已满 18 岁”这一独立声明，商户可以直接核验它，无需知道生日。
 
@@ -57,7 +57,7 @@
 
 ## 安装
 
-在你的 MoonBit 项目 `moon.mod` 中声明依赖（发布至 mooncakes.io 后可通过 `moon add` 安装）：
+在 MoonBit 项目根目录运行以下命令，从 [Mooncakes](https://mooncakes.io/docs/yiwnagmolu/moonsdjwt/) 安装。
 
 ```bash
 moon add yiwnagmolu/moonsdjwt
@@ -101,7 +101,7 @@ fn flow_example() -> Unit raise {
 
   // 递归声明可选择性披露路径，并加入 2 个诱饵摘要
   let frame = @sdjwt.ClaimFrame::from_paths(
-    ["given_name", "email", "age_equal_or_over", "age_equal_or_over.18", "nationalities[0]"],
+    ["given_name", "email", "age_equal_or_over", "age_equal_or_over.18", "age_equal_or_over.21", "nationalities[*]"],
     decoys=2,
   )
 
@@ -136,6 +136,9 @@ fn flow_example() -> Unit raise {
     expected_typ: Some("dc+sd-jwt"),
   }
   let verified = @sdjwt.verify_presentation(presentation[:], iss_verifier, policy~)
+  guard verified.require_path("age_equal_or_over.18") is True else {
+    fail("未满足年满 18 岁的要求")
+  }
   println(Json::object(verified.processed_payload).stringify(indent=2))
 }
 ```
@@ -173,8 +176,8 @@ moon run cmd/main -- --version
 
 # 1. 签发 SD-JWT（支持 compact / flattened / general 三种输出格式）
 moon run cmd/main -- issue \
-  --claims '{"iss":"https://issuer.example","given_name":"Alice","secret":"hidden"}' \
-  --disclose given_name,secret \
+  --claims '{"iss":"https://issuer.example","age_equal_or_over":{"18":true},"secret":"hidden"}' \
+  --disclose age_equal_or_over,age_equal_or_over.18,secret \
   --decoys 2 \
   --issuer-jwk '{"kty":"EC","crv":"P-256","d":"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE"}' \
   --holder-jwk '{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}' \
@@ -183,7 +186,7 @@ moon run cmd/main -- issue \
 
 # 2. Holder 最小披露 + 生成 kb+jwt（支持从紧凑或 JWS JSON 凭证读取并导出 flattened/general JSON）
 moon run cmd/main -- present "<SD-JWT-OR-JSON>" \
-  --select given_name \
+  --select age_equal_or_over.18 \
   --holder-jwk '{"kty":"OKP","crv":"Ed25519","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A"}' \
   --aud https://rp.example \
   --nonce req-1 \
@@ -193,7 +196,8 @@ moon run cmd/main -- present "<SD-JWT-OR-JSON>" \
 # 3. Verifier 校验（支持 Compact 与 Flattened/General JWS JSON；General 多签名可用 --signature-index 指定索引；--issuer-jwk 支持单枚 Public JWK 或 {"keys":[...]} JWKS；退出码 1 表示验证拒绝）
 moon run cmd/main -- verify "<SD-JWT+KB>" \
   --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
-  --signature-index 0 --require-kb --aud https://rp.example --nonce req-1 --json
+  --signature-index 0 --require-kb --aud https://rp.example --nonce req-1 \
+  --require-path iss --require-true age_equal_or_over.18 --json
 
 # 4. 离线安全审计（同样支持 General 多签名的 --signature-index；--strict 下存在 Warning 也返回退出码 1）
 moon run cmd/main -- audit "<SD-JWT+KB>" --signature-index 0 --strict --json
@@ -203,6 +207,18 @@ moon run cmd/main -- inspect "<SD-JWT+KB>" --signature-index 0 --json
 ```
 
 ---
+
+## 如何检查已验证的字段
+
+`verify` 支持组合或重复使用以下参数，全部条件都满足才会输出验证结果。
+
+| 参数 | 判定方式 |
+| --- | --- |
+| `--require-claim 'a.b'` | 按原有规则查找名称为 `a.b` 的顶层字段 |
+| `--require-path 'a.b'` | 查找对象 `a` 中的字段 `b`，值为 `false` 或 `null` 也算存在 |
+| `--require-true 'a.b'` | 要求该值为 JSON 布尔值 `true`，拒绝字符串 `"true"` 和数字 `1` |
+
+库方法 `verified.require_path("items[0].code")` 返回验证后载荷里的 JSON 值。数组下标从 0 开始，指向移除未披露元素后的数组。若只出示原数组第二项，它在验证结果中的下标为 0。路径不支持通配符或转义。字段缺失时抛出 `MissingRequiredClaim`，路径语法错误时抛出 `InvalidClaimPath`，对应 CLI 退出码 1 和 2。
 
 ## 可运行示例
 

@@ -198,7 +198,11 @@ fn parse_int_digits(s : StringView) -> Int32? {
     if c < '0'.to_int() || c > '9'.to_int() {
       return None
     }
-    acc = acc * 10 + (c - '0'.to_int())
+    let digit = c - '0'.to_int()
+    if acc > (2147483647 - digit) / 10 {
+      return None
+    }
+    acc = acc * 10 + digit
   }
   Some(acc)
 }

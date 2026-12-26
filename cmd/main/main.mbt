@@ -6,7 +6,7 @@ pub(all) struct CliOutcome {
 }
 
 ///|
-let cli_version : String = "moonsdjwt 0.1.4"
+let cli_version : String = "moonsdjwt 0.1.5"
 
 ///|
 fn usage_text() -> String {
@@ -14,7 +14,7 @@ fn usage_text() -> String {
   "  moonsdjwt --version\n" +
   "  moonsdjwt inspect <sd-jwt-or-json> [--signature-index <n>] [--json]\n" +
   "  moonsdjwt audit <sd-jwt-or-json> [--signature-index <n>] [--strict] [--json]\n" +
-  "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-or-jwks-json> [--signature-index <n>] [--require-kb] [--holder-jwk <jwk-or-jwks-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch>] [--kb-max-age <seconds>] [--require-claim <name>] [--json]\n" +
+  "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-or-jwks-json> [--signature-index <n>] [--require-kb] [--holder-jwk <jwk-or-jwks-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch>] [--kb-max-age <seconds>] [--require-claim <name>] [--require-path <path>] [--require-true <path>] [--json]\n" +
   "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--format <compact|flattened|general>] [--json]\n" +
   "  moonsdjwt present <sd-jwt-or-json> [--select <comma-paths>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--format <compact|flattened|general>] [--json]\n"
 }
@@ -344,6 +344,7 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
   let mut now : Int64? = None
   let mut kb_max_age : Int64? = None
   let required_claims : Array[String] = []
+  let path_checks : Array[(String, Bool)] = []
   let mut as_json = false
   let mut i = 1
   while i < args.length() {
@@ -439,10 +440,16 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
         }
         Err(e) => return e
       }
-    } else if arg == "--require-claim" {
+    } else if arg == "--require-claim" ||
+      arg == "--require-path" ||
+      arg == "--require-true" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
-          required_claims.push(v)
+          if arg == "--require-claim" {
+            required_claims.push(v)
+          } else {
+            path_checks.push((v, arg == "--require-true"))
+          }
           i = next
         }
         Err(e) => return e
@@ -517,6 +524,29 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
         stdout: "",
         stderr: "Verification failed: " + err.to_string(),
       }
+  }
+  for (path, must_be_true) in path_checks {
+    let value = verified.require_path(path) catch {
+      @sdjwt.InvalidClaimPath(reason) =>
+        return {
+          exit_code: 2,
+          stdout: "",
+          stderr: "Invalid claim path: " + reason,
+        }
+      err =>
+        return {
+          exit_code: 1,
+          stdout: "",
+          stderr: "Verification failed: " + err.to_string(),
+        }
+    }
+    if must_be_true && !(value is True) {
+      return {
+        exit_code: 1,
+        stdout: "",
+        stderr: "Verification failed: expected boolean true at " + path,
+      }
+    }
   }
   if as_json {
     let out = Json::object({

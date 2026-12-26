@@ -261,6 +261,7 @@ pub struct VerifiedPresentation {
   key_binding_verified : Bool
   holder_jwk : @jws.PublicJwk?
 }
+pub fn VerifiedPresentation::require_path(Self, String) -> @json.Json raise SdJwtError
 
 // Type aliases
 

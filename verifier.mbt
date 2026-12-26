@@ -53,6 +53,45 @@ pub struct VerifiedPresentation {
 }
 
 ///|
+/// Read an exact path in the verified payload. Array indices refer to the
+/// reconstructed array, after undisclosed elements have been omitted.
+/// A present JSON null is returned as-is. Missing claims raise MissingRequiredClaim.
+pub fn VerifiedPresentation::require_path(
+  self : VerifiedPresentation,
+  path : String,
+) -> Json raise SdJwtError {
+  let segments = parse_claim_path(path[:])
+  // Validate the entire path before walking the payload, even if a parent is absent.
+  for segment in segments {
+    match segment {
+      Prop(key) | ArrIdx(key, _) if !key.contains("*") && !key.contains("]") =>
+        ()
+      _ => raise InvalidClaimPath("expected an exact claim path: " + path)
+    }
+  }
+  let mut current = Json::object(self.processed_payload)
+  for segment in segments {
+    guard current is Object(obj) else { raise MissingRequiredClaim(path) }
+    match segment {
+      Prop(key) => {
+        guard obj.get(key) is Some(value) else {
+          raise MissingRequiredClaim(path)
+        }
+        current = value
+      }
+      ArrIdx(key, idx) => {
+        guard obj.get(key) is Some(Array(items)) && idx < items.length() else {
+          raise MissingRequiredClaim(path)
+        }
+        current = items[idx]
+      }
+      ArrAll(_) => raise InvalidClaimPath(path)
+    }
+  }
+  current
+}
+
+///|
 priv struct ReconstructState {
   disc_map : Map[String, Disclosure]
   seen_digests : Map[String, Bool]

@@ -85,6 +85,9 @@ fn run_eudi_pid_demo() -> Unit raise {
     issuer_verifier,
     policy~,
   )
+  guard verified.require_path("age_equal_or_over.18") is True else {
+    fail("the merchant requires an affirmative 18+ claim")
+  }
   let audit = @sdjwt.audit_token(presentation[:])
 
   // Confirm undisclosed PII is never revealed in processed payload

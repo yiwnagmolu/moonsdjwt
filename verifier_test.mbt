@@ -482,3 +482,71 @@ test "verify_auto_presentation handles Compact, Flattened, and multi-signature G
   }
   assert_true(wrong_key_err is Some(@moonsdjwt.SignatureInvalid(_)))
 }
+
+///|
+test "require_path reads only verified claims and indexes the reconstructed array" {
+  let (priv_key, pub_key, _, _) = make_test_keys()
+  let claims : Map[String, Json] = {
+    "age": Json::object({
+      "18": Json::boolean(true),
+      "65": Json::boolean(false),
+    }),
+    "age.65": Json::boolean(true),
+    "entries": Json::array([
+      Json::object({ "code": Json::string("hidden") }),
+      Json::object({ "code": Json::string("shown") }),
+    ]),
+    "optional": Json::null(),
+  }
+  let frame = @moonsdjwt.ClaimFrame::from_paths([
+    "age", "age.18", "age.65", "entries[*]",
+  ])
+  let issued = @moonsdjwt.issue_sd_jwt(
+    claims,
+    frame,
+    @jws.JwkSigner::new(priv_key),
+  )
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  let wallet = @moonsdjwt.HolderCredential::receive(issued.compact[:], verifier)
+  let partial = wallet.present(["age.18", "entries[1]"])
+  let result = @moonsdjwt.verify_presentation(partial[:], verifier)
+  assert_true(result.require_path("age.18") is True)
+  assert_true(result.require_path("optional") is Null)
+  assert_true(result.require_path("entries[0].code") is String("shown"))
+  for
+    path in [
+      "age.65", "entries[1]", "age[0]", "age.18.extra", "optional.x", "entries[2147483647]",
+    ] {
+    try {
+      let _ = result.require_path(path)
+      fail("expected missing claim for " + path)
+    } catch {
+      @moonsdjwt.MissingRequiredClaim(p) => assert_eq(p, path)
+      err => raise err
+    }
+  }
+  for
+    path in [
+      "", "*", "age.*", ".age", "age.", "entries[*]", "entries[-1]", "entries[4294967296]",
+      "a..b", "age]", "missing.*",
+    ] {
+    try {
+      let _ = result.require_path(path)
+      fail("expected invalid path for " + path)
+    } catch {
+      @moonsdjwt.InvalidClaimPath(_) => ()
+      err => raise err
+    }
+  }
+}
+
+///|
+test "issuance rejects array index overflow" {
+  try {
+    let _ = @moonsdjwt.ClaimFrame::from_paths(["items[4294967296]"])
+    fail("out-of-range index should not wrap to zero")
+  } catch {
+    @moonsdjwt.InvalidClaimPath(_) => ()
+    err => raise err
+  }
+}

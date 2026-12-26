@@ -265,3 +265,62 @@ test "CLI rejects out-of-range flags before processing a credential" {
     )
   }
 }
+
+///|
+test "CLI nested path checks distinguish presence from boolean true" {
+  let key = @jws.PrivateJwk::parse(
+    "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}"[:],
+  )
+  let public_key = key.to_public().to_json().stringify()
+  let claims : Map[String, Json] = {
+    "age": Json::object({
+      "18": Json::boolean(true),
+      "65": Json::boolean(false),
+      "text": Json::string("true"),
+      "number": Json::number(1.0),
+      "empty": Json::null(),
+    }),
+    "literal.name": Json::string("Alice"),
+  }
+  let issued = @sdjwt.issue_sd_jwt(
+    claims,
+    @sdjwt.ClaimFrame::new(),
+    @jws.JwkSigner::new(key),
+  )
+  let pres = issued.to_presentation()
+  for
+    token in [
+      issued.compact,
+      pres.to_general_jws_json().stringify(),
+      pres.to_flattened_jws_json().stringify(),
+    ] {
+    let ok = run_cli_args(
+      [
+        "verify", token, "--issuer-jwk", public_key, "--require-claim", "literal.name",
+        "--require-path", "age.65", "--require-path", "age.empty", "--require-true",
+        "age.18", "--json",
+      ][:],
+    )
+    assert_eq(ok.exit_code, 0)
+    for
+      (flag, path, expected) in [
+        ("--require-path", "age.missing", 1),
+        ("--require-path", "literal.name", 1),
+        ("--require-path", "age[*]", 2),
+        ("--require-true", "age.65", 1),
+        ("--require-true", "age.text", 1),
+        ("--require-true", "age.number", 1),
+        ("--require-true", "age.empty", 1),
+      ] {
+      let bad = run_cli_args(
+        [
+          "verify", token, "--issuer-jwk", public_key, "--require-true", "age.18",
+          flag, path, "--json",
+        ][:],
+      )
+      assert_eq(bad.exit_code, expected)
+      assert_eq(bad.stdout, "")
+      assert_true(bad.stderr.contains(path))
+    }
+  }
+}
