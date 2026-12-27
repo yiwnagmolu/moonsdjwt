@@ -178,6 +178,7 @@ pub struct HolderCredential {
 }
 pub fn HolderCredential::disclosed_paths(Self) -> Array[String]
 pub fn HolderCredential::from_unverified(StringView, max_depth? : Int32) -> Self raise SdJwtError
+pub fn HolderCredential::prepare(Self, Array[String], max_depth? : Int32) -> PreparedPresentation raise SdJwtError
 pub fn HolderCredential::present(Self, Array[String], key_binding? : KeyBindingRequest) -> String raise SdJwtError
 pub fn HolderCredential::present_to_presentation(Self, Array[String], key_binding? : KeyBindingRequest) -> SdJwtPresentation raise SdJwtError
 pub fn HolderCredential::preview(Self, Array[String], max_depth? : Int32) -> PresentationPreview raise SdJwtError
@@ -208,6 +209,13 @@ pub(all) struct KeyBindingRequest {
   nonce : String
   iat : Int64
 }
+
+pub struct PreparedPresentation {
+  preview : PresentationPreview
+  // private fields
+}
+pub fn PreparedPresentation::present(Self, key_binding? : KeyBindingRequest) -> String raise SdJwtError
+pub fn PreparedPresentation::present_to_presentation(Self, key_binding? : KeyBindingRequest) -> SdJwtPresentation raise SdJwtError
 
 pub struct PresentationPreview {
   disclosed_paths : Array[String]

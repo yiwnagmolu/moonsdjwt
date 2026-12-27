@@ -433,11 +433,38 @@ pub fn HolderCredential::preview(
   selected_paths : Array[String],
   max_depth~ : Int32 = 32,
 ) -> PresentationPreview raise SdJwtError {
+  self.prepare(selected_paths, max_depth~).preview
+}
+
+///|
+/// A selection ready for review. Only the private snapshot is used for
+/// signing. Treat the preview as read-only display data and discard this
+/// object whenever the holder changes their selection.
+pub struct PreparedPresentation {
+  preview : PresentationPreview
+  priv issuer_jwt : String
+  priv sd_alg : HashAlg
+  priv selected : Array[Disclosure]
+}
+
+///|
+/// Resolve paths once, without invoking a signer. Use receive first to
+/// authenticate the issuer. Supply the key binding at confirmation time.
+pub fn HolderCredential::prepare(
+  self : HolderCredential,
+  selected_paths : Array[String],
+  max_depth~ : Int32 = 32,
+) -> PreparedPresentation raise SdJwtError {
   let automatic_paths : Array[String] = []
   let disclosures = self.collect_disclosures(
     selected_paths,
     Some(automatic_paths),
   )
+  // Nested JSON in public wallet entries is mutable. Read the same encoded
+  // values that will be serialized, even if a caller edited a decoded value.
+  for i, disclosure in disclosures {
+    disclosures[i] = Disclosure::parse(disclosure.encoded[:])
+  }
   let issuer_jws = @jws.parse_compact_jws(self.issuer_jwt[:]) catch {
     err => raise map_jws_error(err)
   }
@@ -449,10 +476,43 @@ pub fn HolderCredential::preview(
     max_depth,
   )
   {
-    disclosed_paths: visible.disclosed_paths(),
-    automatic_paths,
-    processed_payload: visible.processed_payload,
+    preview: {
+      disclosed_paths: visible.disclosed_paths(),
+      automatic_paths,
+      processed_payload: visible.processed_payload,
+    },
+    issuer_jwt: self.issuer_jwt,
+    sd_alg: visible.sd_alg,
+    selected: disclosures,
   }
+}
+
+///|
+/// Produce a Compact presentation using the selection captured by prepare.
+pub fn PreparedPresentation::present(
+  self : PreparedPresentation,
+  key_binding? : KeyBindingRequest,
+) -> String raise SdJwtError {
+  assemble_presentation(
+    self.issuer_jwt,
+    self.sd_alg,
+    self.selected,
+    key_binding,
+  ).to_compact()
+}
+
+///|
+/// Return a presentation suitable for Compact or JWS JSON serialization.
+/// Keep the returned disclosure objects independent of the private snapshot.
+pub fn PreparedPresentation::present_to_presentation(
+  self : PreparedPresentation,
+  key_binding? : KeyBindingRequest,
+) -> SdJwtPresentation raise SdJwtError {
+  let selected : Array[Disclosure] = []
+  for disclosure in self.selected {
+    selected.push(Disclosure::parse(disclosure.encoded[:]))
+  }
+  assemble_presentation(self.issuer_jwt, self.sd_alg, selected, key_binding)
 }
 
 ///|
@@ -465,14 +525,20 @@ pub fn HolderCredential::present_to_presentation(
   key_binding? : KeyBindingRequest,
 ) -> SdJwtPresentation raise SdJwtError {
   let selected = self.select_disclosures(selected_paths)
+  assemble_presentation(self.issuer_jwt, self.sd_alg, selected, key_binding)
+}
+
+///|
+fn assemble_presentation(
+  issuer_jwt : String,
+  sd_alg : HashAlg,
+  selected : Array[Disclosure],
+  key_binding : KeyBindingRequest?,
+) -> SdJwtPresentation raise SdJwtError {
   let kb_jwt : String? = match key_binding {
     None => None
     Some(kb_req) => {
-      let sd_hash = compute_presentation_sd_hash(
-        self.sd_alg,
-        self.issuer_jwt,
-        selected,
-      )
+      let sd_hash = compute_presentation_sd_hash(sd_alg, issuer_jwt, selected)
       let kb_payload : Map[String, Json] = {
         "iat": Json::number(kb_req.iat.to_double()),
         "aud": Json::string(kb_req.aud),
@@ -489,7 +555,7 @@ pub fn HolderCredential::present_to_presentation(
       Some(signed)
     }
   }
-  { issuer_jwt: self.issuer_jwt, disclosures: selected, kb_jwt, }
+  { issuer_jwt, disclosures: selected, kb_jwt, }
 }
 
 ///|

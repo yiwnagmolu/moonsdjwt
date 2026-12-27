@@ -14,7 +14,22 @@ let shop = "https://shop.example"
 let challenge = "age-check-demo"
 
 ///|
-fn make_presentation(selection : String, preview_only~ : Bool) -> Json raise {
+priv struct DemoWallet {
+  credential : @sdjwt.HolderCredential
+  signer : @jws.JwkSigner
+  verifier : @jws.JwkVerifier
+  personal : Map[String, Json]
+  mut pending : (String, @sdjwt.PreparedPresentation)?
+}
+
+///|
+let session : Ref[DemoWallet?] = Ref(None)
+
+///|
+fn demo_wallet() -> DemoWallet raise {
+  if session.val is Some(wallet) {
+    return wallet
+  }
   let issuer = issuer_key()
   let holder = @jws.PrivateJwk::parse(
     "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"c2A1Rp7UPedqIG_yUZ358JSUlNuUnbiUpOZuVPvvPg4\"}"[:],
@@ -36,31 +51,52 @@ fn make_presentation(selection : String, preview_only~ : Bool) -> Json raise {
     typ="demo+sd-jwt",
     salt_source=@sdjwt.SaltSource::Seeded("playground-demo"),
   )
-  let wallet = @sdjwt.HolderCredential::receive(
-    issued.compact[:],
-    @jws.JwkVerifier::new(issuer.to_public()),
-  )
+  let verifier = @jws.JwkVerifier::new(issuer.to_public())
+  let wallet : DemoWallet = {
+    credential: @sdjwt.HolderCredential::receive(issued.compact[:], verifier),
+    signer: @jws.JwkSigner::new(holder),
+    verifier,
+    personal,
+    pending: None,
+  }
+  session.val = Some(wallet)
+  wallet
+}
+
+///|
+fn preview_selection(selection : String) -> Json raise {
+  let wallet = demo_wallet()
+  wallet.pending = None
   let paths : Array[String] = []
   if !selection.is_empty() {
     for path in selection.split(",") {
       paths.push(path.to_owned())
     }
   }
-  if preview_only {
-    let view = wallet.preview(paths)
-    return Json::object({
-      "wallet": Json::object(personal),
-      "payload": Json::object(view.processed_payload),
-    })
+  let prepared = wallet.credential.prepare(paths)
+  wallet.pending = Some((selection, prepared))
+  Json::object({
+    "wallet": Json::object(wallet.personal),
+    "payload": Json::object(prepared.preview.processed_payload),
+  })
+}
+
+///|
+fn confirm_selection(selection : String) -> Json raise {
+  let wallet = demo_wallet()
+  let pending = wallet.pending
+  wallet.pending = None
+  guard pending is Some((previous, prepared)) && previous == selection else {
+    fail("Selection changed or already used. Preview again before confirming.")
   }
-  let token = wallet.present(paths, key_binding={
-    signer: @jws.JwkSigner::new(holder),
+  let token = prepared.present(key_binding={
+    signer: wallet.signer,
     aud: shop,
     nonce: challenge,
     iat: 1735000100L,
   })
   Json::object({
-    "wallet": Json::object(personal),
+    "wallet": Json::object(wallet.personal),
     "token": Json::string(token),
   })
 }
@@ -78,7 +114,7 @@ fn check_presentation(token : String, replay : Bool) -> Json raise {
   }
   let result = @sdjwt.verify_presentation(
     token[:],
-    @jws.JwkVerifier::new(issuer_key().to_public()),
+    demo_wallet().verifier,
     policy~,
   )
   Json::object({
@@ -96,7 +132,7 @@ fn failure(err : Error) -> String {
 ///|
 #export_name("preview")
 pub fn preview(selection : String) -> String {
-  make_presentation(selection, preview_only=true).stringify() catch {
+  preview_selection(selection).stringify() catch {
     err => failure(err)
   }
 }
@@ -104,7 +140,7 @@ pub fn preview(selection : String) -> String {
 ///|
 #export_name("present")
 pub fn present(selection : String) -> String {
-  make_presentation(selection, preview_only=false).stringify() catch {
+  confirm_selection(selection).stringify() catch {
     err => failure(err)
   }
 }

@@ -9,11 +9,11 @@
 
 ## 亲手试试 · 证明已满 18 岁，保留生日隐私
 
-**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.9/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
+**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.10/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
 
 下载后用浏览器打开。签发方已签署“已满 18 岁”这一独立声明，商户可以直接核验它，无需知道生日。
 
-1. 点击「全选」，再点「仅证明年龄」，对比两次预览。此时钱包还没有生成持有者签名。
+1. 点击「全选」，查看会额外披露的 4 项个人信息。再点「仅证明年龄」，对比两次预览。此时钱包还没有生成持有者签名。
 2. 点击「确认出示并验签」。商户可以验证年龄声明，姓名和生日仍然隐藏。
 3. 点击「尝试向另一商户重放」。同一份出示凭证会因接收方标识 `aud` 不匹配而被拒绝。
 4. 点击「清空」并再次确认出示。签名仍然有效，但商户已无法确认年龄。
@@ -120,11 +120,10 @@ fn flow_example() -> Unit raise {
   // 2) Holder 接收凭证并最小化呈现（仅披露 age_equal_or_over.18 与 nationalities[0]，自动携带父级 age_equal_or_over）
   let cred = @sdjwt.HolderCredential::receive(issued.compact[:], iss_verifier)
   let selected = ["age_equal_or_over.18", "nationalities[0]"]
-  let preview = cred.preview(selected)
-  // 钱包可在本地显示预览，等待用户确认后再调用 present
-  println(Json::object(preview.processed_payload).stringify(indent=2))
-  let presentation = cred.present(
-    selected,
+  let prepared = cred.prepare(selected)
+  // 在钱包中显示此预览，用户确认后用同一个 prepared 出示
+  println(Json::object(prepared.preview.processed_payload).stringify(indent=2))
+  let presentation = prepared.present(
     key_binding={
       signer: hold_signer,
       aud: "https://rp.example",
@@ -154,7 +153,9 @@ fn flow_example() -> Unit raise {
 
 `cred.preview(selected)` 无需持有者私钥，不生成出示凭证。`disclosed_paths` 列出本次披露的路径，其中 `automatic_paths` 单独列出为访问子项而自动带上的父项。查看 `processed_payload` 可以发现随父项一起公开的明文字段。路径保留原始数组下标，结果数组则移除未披露元素。例如只披露 `roles[1]` 时，该元素可能出现在结果的 `roles[0]`。
 
-预览本身不验证签发方签名。需要验签时先使用 `HolderCredential::receive`，并在用户确认后对同一份凭证使用相同的选择列表。可运行 [EUDI PID 示例](examples/eudi_pid/main.mbt) 比较预览与实际验证结果。
+交互式钱包可以调用 `cred.prepare(selected)` 保存本次选择，读取 `prepared.preview`，确认后用 `prepared.present(...)` 生成紧凑格式，或用 `prepared.present_to_presentation(...)` 导出 JWS JSON。修改原选择数组或预览内容不会改变已准备好的披露项。请将预览视为只读数据。用户重新勾选时应丢弃旧对象，再次调用 `prepare`。受众、挑战值和签发时间在确认时传入，调用方负责核对这些参数。
+
+`prepare` 和 `preview` 本身都不验证签发方签名。需要验签时先使用 `HolderCredential::receive`。可运行 [EUDI PID 示例](examples/eudi_pid/main.mbt) 比较预览与实际验证结果。
 
 ### 2. 自定义外部签名器 / 验签器（如 WebCrypto / HSM）
 
@@ -184,6 +185,8 @@ if report.has_errors() {
 
 `preview` 和 `present` 使用相同的 `--select` 规则。多个路径用逗号分隔，只传一次。省略此参数可隐藏全部可选项，明文字段仍然可见。
 
+可选参数 `--max-disclosures N` 限制去重后的披露项数量，包含自动带上的父项。下例选中 `age_equal_or_over.18`，需要同时披露父项，所以限额为 2。改为 1 会返回退出码 1，标准输出为空。明文字段不计入限额，一个披露项也可能包含多个字段，确认前仍应查看 `processed_payload`。
+
 传入可信的 `--issuer-jwk` 或 `--issuer-jwks` 可在预览和出示前核验签发方签名。省略密钥时，预览会显示 `NOT CHECKED` 或 `issuer_signature_verified: false`。接收方仍需通过 `verify` 检查时间、受众、挑战值和业务要求。
 
 ```bash
@@ -204,13 +207,13 @@ moon run cmd/main -- issue \
 
 # 2a. 签名前预览，automatic_paths 中会包含 age_equal_or_over
 moon run cmd/main -- preview "<SD-JWT-OR-JSON>" \
-  --select age_equal_or_over.18 \
+  --select age_equal_or_over.18 --max-disclosures 2 \
   --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
   --json
 
 # 2b. Holder 最小披露 + 生成 kb+jwt（支持从紧凑或 JWS JSON 凭证读取并导出 flattened/general JSON）
 moon run cmd/main -- present "<SD-JWT-OR-JSON>" \
-  --select age_equal_or_over.18 \
+  --select age_equal_or_over.18 --max-disclosures 2 \
   --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
   --holder-jwk '{"kty":"OKP","crv":"Ed25519","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A"}' \
   --aud https://rp.example \

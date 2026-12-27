@@ -8,11 +8,28 @@ assert.ok(!html.includes("/* MOONBIT_BUNDLE */"));
 new Script(html.match(/<script>([\s\S]+)<\/script>/)[1]);
 
 const keys = ["age_over_18", "name", "birthdate", "city", "nationality"];
+function expectRejected(selection) {
+  const response = JSON.parse(sdk.present(selection));
+  assert.ok(response.error);
+  assert.ok(!("token" in response));
+}
+expectRejected("name");
+sdk.preview("name");
+sdk.preview("city");
+expectRejected("name");
+expectRejected("city");
+sdk.preview("birthdate");
+assert.ok(JSON.parse(sdk.preview("unknown")).error);
+expectRejected("birthdate");
+let issuerJwt;
 for (let mask = 0; mask < 2 ** keys.length; mask++) {
   const selected = keys.filter((_, i) => mask & (1 << i));
   const preview = JSON.parse(sdk.preview(selected.join(",")));
   assert.ok(!("token" in preview));
   const { token, wallet } = JSON.parse(sdk.present(selected.join(",")));
+  expectRejected(selected.join(","));
+  issuerJwt ??= token.split("~")[0];
+  assert.equal(token.split("~")[0], issuerJwt);
   const result = JSON.parse(sdk.verify(token, false));
   assert.deepEqual(preview.payload, result.payload);
   assert.deepEqual(preview.wallet, wallet);

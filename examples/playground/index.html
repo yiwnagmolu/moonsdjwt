@@ -76,7 +76,7 @@ footer{margin:16px 3px 0;color:var(--gray);flex-wrap:wrap;font-size:13px}
 <article>
   <section>
     <div><h2>我的钱包</h2><small id="count"></small></div>
-    <p>勾选字段即可预览。确认出示后，钱包才会签名。</p>
+    <p>shop.example 只需验证「已满 18 岁」。</p>
     <div id="fields"></div>
     <div class="actions">
       <button id="age">仅证明年龄</button><button id="all">全选</button><button id="clear">清空</button>
@@ -162,7 +162,12 @@ function showPreview(response, count) {
   byId("merchant").classList.remove("rejected");
   byId("recipient").textContent = "出示前预览";
   byId("status").textContent = "待确认";
-  byId("message").textContent = "商户还会看到签发方标识和持有者公钥。";
+  const extra = Object.keys(names).filter(key => key !== "age_over_18" && Object.hasOwn(response.payload, key));
+  byId("message").textContent = response.payload.age_over_18 !== true
+    ? "缺少年龄声明，商户无法确认你已满 18 岁。"
+    : extra.length
+      ? "你将额外披露 " + extra.length + " 项个人信息。点击「仅证明年龄」即可取消。"
+      : "只披露年龄声明。签发方标识和持有者公钥始终可见。";
   byId("reason").hidden = true;
   byId("reason").textContent = "";
   byId("send").hidden = false;
@@ -200,7 +205,9 @@ byId("age").onclick = () => update(["age_over_18"]);
 byId("all").onclick = () => update(Object.keys(names));
 byId("clear").onclick = () => update([]);
 byId("send").onclick = () => {
-  const response = JSON.parse(sdk.present(selection));
+  const current = boxes.filter(box => box.checked).map(box => box.value).join(",");
+  if (current !== selection) return update();
+  const response = JSON.parse(sdk.present(current));
   if (response.error) throw new Error(response.error);
   token = response.token;
   verify();

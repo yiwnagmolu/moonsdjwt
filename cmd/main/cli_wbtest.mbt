@@ -103,6 +103,51 @@ test "CLI issue -> present -> verify -> audit -> inspect dispatch" {
 }
 
 ///|
+test "CLI disclosure limit counts required parents once and rejects before signing" {
+  let issued = run_cli_args(
+    [
+      "issue", "--claims", "{\"iss\":\"demo\",\"age\":{\"adult\":true},\"email\":\"private\"}",
+      "--disclose", "age,age.adult,email", "--decoys", "2", "--issuer-jwk", "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}",
+    ][:],
+  )
+  assert_eq(issued.exit_code, 0)
+  for cmd in ["preview", "present"] {
+    let args = [cmd, issued.stdout, "--max-disclosures"]
+    assert_eq(run_cli_args([..args, "0"][:]).exit_code, 0)
+    assert_eq(
+      run_cli_args([..args, "2", "--select", "age,age.adult,age.adult"][:]).exit_code,
+      0,
+    )
+    let over = run_cli_args([..args, "1", "--select", "age.adult", "--json"][:])
+    assert_eq(over.exit_code, 1)
+    assert_eq(over.stdout, "")
+    assert_true(over.stderr.contains("2 disclosures"))
+    assert_eq(run_cli_args([..args, "2", "--select", "*"][:]).exit_code, 1)
+    for bad in ["-1", "2147483648", "bad", "1.5"] {
+      assert_eq(run_cli_args([..args, bad][:]).exit_code, 2)
+    }
+    assert_eq(
+      run_cli_args([..args, "0", "--max-disclosures", "3"][:]).exit_code,
+      2,
+    )
+  }
+  let blocked = run_cli_args(
+    [
+      "present",
+      issued.stdout,
+      "--select",
+      "*",
+      "--max-disclosures",
+      "0",
+      "--holder-jwk",
+      "{}",
+    ][:],
+  )
+  assert_eq(blocked.exit_code, 1)
+  assert_true(blocked.stderr.contains("--max-disclosures"))
+}
+
+///|
 test "CLI --version, --format flattened/general JWS JSON, and JWKS verification" {
   let ver_res = run_cli_args(["--version"][:])
   assert_eq(ver_res.exit_code, 0)

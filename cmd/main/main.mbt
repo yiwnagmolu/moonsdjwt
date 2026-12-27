@@ -6,7 +6,7 @@ pub(all) struct CliOutcome {
 }
 
 ///|
-let cli_version : String = "moonsdjwt 0.1.9"
+let cli_version : String = "moonsdjwt 0.1.10"
 
 ///|
 fn usage_text() -> String {
@@ -18,22 +18,24 @@ fn usage_text() -> String {
   "    --aud, --nonce, --holder-jwk, --holder-jwks or --kb-max-age require a KB-JWT.\n" +
   "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--format <compact|flattened|general>] [--json]\n" +
   "    Repeat --disclose to combine paths. All paths must match the supplied claims.\n" +
-  "  moonsdjwt preview <sd-jwt-or-json> [--select <comma-paths>] [--issuer-jwk <jwk-or-jwks-json>] [--json]\n" +
-  "  moonsdjwt present <sd-jwt-or-json> [--select <comma-paths>] [--issuer-jwk <jwk-or-jwks-json>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--format <compact|flattened|general>] [--json]\n" +
+  "  moonsdjwt preview <sd-jwt-or-json> [--select <comma-paths>] [--max-disclosures <n>] [--issuer-jwk <jwk-or-jwks-json>] [--json]\n" +
+  "  moonsdjwt present <sd-jwt-or-json> [--select <comma-paths>] [--max-disclosures <n>] [--issuer-jwk <jwk-or-jwks-json>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--format <compact|flattened|general>] [--json]\n" +
+  "    --max-disclosures counts unique disclosures including required parents. Cleartext claims are excluded.\n" +
   "    preview and present check the issuer signature only when --issuer-jwk or --issuer-jwks is supplied.\n"
 }
 
 ///|
-fn parse_sig_index_flag(v : String) -> Result[Int32, CliOutcome] {
+fn parse_nonnegative_flag(
+  v : String,
+  flag : String,
+) -> Result[Int32, CliOutcome] {
   match parse_int64_str(v) {
     Some(n) if n >= 0L && n <= 2147483647L => Ok(n.to_int())
     _ =>
       Err({
         exit_code: 2,
         stdout: "",
-        stderr: "Invalid non-negative integer for --signature-index: " +
-        v +
-        "\n",
+        stderr: "Invalid non-negative integer for " + flag + ": " + v + "\n",
       })
   }
 }
@@ -163,7 +165,7 @@ fn cmd_inspect(args : ArrayView[String]) -> CliOutcome {
     } else if arg == "--signature-index" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
-          match parse_sig_index_flag(v) {
+          match parse_nonnegative_flag(v, arg) {
             Ok(idx) => signature_index = idx
             Err(e) => return e
           }
@@ -256,7 +258,7 @@ fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
     } else if arg == "--signature-index" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
-          match parse_sig_index_flag(v) {
+          match parse_nonnegative_flag(v, arg) {
             Ok(idx) => signature_index = idx
             Err(e) => return e
           }
@@ -348,7 +350,7 @@ fn cmd_verify(args : ArrayView[String]) -> CliOutcome {
     } else if arg == "--signature-index" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
-          match parse_sig_index_flag(v) {
+          match parse_nonnegative_flag(v, arg) {
             Ok(idx) => signature_index = idx
             Err(e) => return e
           }
@@ -667,14 +669,9 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
     } else if arg == "--decoys" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
-          match parse_int64_str(v) {
-            Some(n) if n >= 0L && n <= 2147483647L => decoys = n.to_int()
-            _ =>
-              return {
-                exit_code: 2,
-                stdout: "",
-                stderr: "Invalid non-negative integer for --decoys: " + v + "\n",
-              }
+          match parse_nonnegative_flag(v, arg) {
+            Ok(n) => decoys = n
+            Err(e) => return e
           }
           i = next
         }
@@ -905,6 +902,7 @@ fn render_preview(
 ///|
 fn cmd_present(args : ArrayView[String]) -> CliOutcome {
   let preview_only = args[0] == "preview"
+  let mut max_disclosures : Int32? = None
   let mut token : String? = None
   let selected : Array[String] = []
   let mut issuer_jwk_str : String? = None
@@ -921,6 +919,24 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
     if arg == "--json" {
       as_json = true
       i += 1
+    } else if arg == "--max-disclosures" {
+      if max_disclosures is Some(_) {
+        return {
+          exit_code: 2,
+          stdout: "",
+          stderr: "Use --max-disclosures only once\n",
+        }
+      }
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          match parse_nonnegative_flag(v, arg) {
+            Ok(n) => max_disclosures = Some(n)
+            Err(e) => return e
+          }
+          i = next
+        }
+        Err(e) => return e
+      }
     } else if arg == "--select" {
       if !selected.is_empty() {
         return {
@@ -1072,16 +1088,29 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
         stderr: "Invalid credential: " + err.to_string(),
       }
   }
-  if preview_only {
-    let preview = cred.preview(selected) catch {
+  let prepared = if preview_only || max_disclosures is Some(_) {
+    let plan = cred.prepare(selected) catch {
       err =>
         return {
           exit_code: 1,
           stdout: "",
-          stderr: "Preview failed: " + err.to_string(),
+          stderr: "Cannot prepare presentation: " + err.to_string(),
         }
     }
-    return render_preview(preview, issuer_jwk_str is Some(_), as_json)
+    let count = plan.preview.disclosed_paths.length()
+    if max_disclosures is Some(limit) && count > limit {
+      return {
+        exit_code: 1,
+        stdout: "",
+        stderr: "Selection requires \{count} disclosures including parents, exceeding --max-disclosures \{limit}\n",
+      }
+    }
+    if preview_only {
+      return render_preview(plan.preview, issuer_jwk_str is Some(_), as_json)
+    }
+    Some(plan)
+  } else {
+    None
   }
   let kb_req : @sdjwt.KeyBindingRequest? = match holder_jwk_str {
     None => None
@@ -1136,7 +1165,12 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
       usage_text(),
     }
   }
-  let out_pres = cred.present_to_presentation(selected, key_binding?=kb_req) catch {
+  let out_pres = try {
+    match prepared {
+      Some(plan) => plan.present_to_presentation(key_binding?=kb_req)
+      None => cred.present_to_presentation(selected, key_binding?=kb_req)
+    }
+  } catch {
     err =>
       return {
         exit_code: 1,

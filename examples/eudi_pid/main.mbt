@@ -61,12 +61,13 @@ fn run_eudi_pid_demo() -> Unit raise {
     issuer_verifier,
   )
   let selected = ["age_equal_or_over.18", "nationalities[0]"]
-  let preview = wallet_cred.preview(selected)
+  let prepared = wallet_cred.prepare(selected)
+  let preview = prepared.preview
   println(
     "Preview automatic parents: " +
     Json::array(preview.automatic_paths.map(Json::string)).stringify(),
   )
-  let presentation = wallet_cred.present(selected, key_binding={
+  let presentation = prepared.present(key_binding={
     signer: holder_signer,
     aud: "https://shop.example.eu",
     nonce: "age-check-2026",

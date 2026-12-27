@@ -189,6 +189,8 @@ function testMoonBitIssueAndPresentVerifiedByNode(runner, artifact) {
       issuedOut.stdout,
       "--select",
       "given_name,address.city,roles[1]",
+      "--max-disclosures",
+      "3",
       "--issuer-jwk",
       JSON.stringify(issuer.pubJwk),
     ];

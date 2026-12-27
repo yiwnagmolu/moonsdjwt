@@ -306,6 +306,104 @@ test "preview shows plaintext siblings and required parents using original indic
 }
 
 ///|
+test "prepared presentation keeps reviewed paths across edits and key binding" {
+  let (priv_key, pub_key, holder, holder_pub) = make_test_keys()
+  let claims : Map[String, Json] = {
+    "profile": Json::object({
+      "name": Json::string("Alice"),
+      "email": Json::string("private"),
+    }),
+    "secret": Json::string("hidden"),
+  }
+  let frame = @moonsdjwt.ClaimFrame::from_claims(claims, [
+    "profile", "profile.name", "profile.email", "secret",
+  ])
+  let issued = @moonsdjwt.issue_sd_jwt(
+    claims,
+    frame,
+    @jws.JwkSigner::new(priv_key),
+    holder_jwk=holder_pub,
+    hash_alg=@moonsdjwt.Sha512,
+  )
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  let wallet = @moonsdjwt.HolderCredential::receive(issued.compact[:], verifier)
+  let selected = ["profile.name"]
+  let expected = wallet.present(selected)
+  let prepared = wallet.prepare(selected)
+  assert_eq(prepared.preview.disclosed_paths, ["profile", "profile.name"])
+  assert_eq(prepared.preview.automatic_paths, ["profile"])
+  selected[0] = "*"
+  let exported = prepared.present_to_presentation()
+  assert_eq(exported.to_compact(), expected)
+  exported.disclosures.clear()
+  wallet.entries.clear()
+  assert_eq(prepared.present(), expected)
+  let request : @moonsdjwt.KeyBindingRequest = {
+    signer: @jws.JwkSigner::new(holder),
+    aud: "shop",
+    nonce: "challenge",
+    iat: 1700000000L,
+  }
+  let policy = @moonsdjwt.VerificationPolicy::for_key_binding(
+    aud="shop",
+    nonce="challenge",
+    now=1700000001L,
+    max_age_seconds=30L,
+  )
+  let signed = prepared.present(key_binding=request)
+  let result = @moonsdjwt.verify_presentation(signed[:], verifier, policy~)
+  assert_true(result.key_binding_verified)
+  assert_eq(
+    Json::object(result.processed_payload),
+    Json::object(prepared.preview.processed_payload),
+  )
+  let general = prepared
+    .present_to_presentation(key_binding=request)
+    .to_general_jws_json()
+    .stringify()
+  let json_result = @moonsdjwt.verify_auto_presentation(
+    general[:],
+    verifier,
+    policy~,
+  )
+  assert_true(json_result.key_binding_verified)
+  assert_eq(
+    Json::object(json_result.processed_payload),
+    Json::object(result.processed_payload),
+  )
+}
+
+///|
+test "prepared preview reconstructs the original encoded disclosure after decoded edits" {
+  let (priv_key, pub_key, _, _) = make_test_keys()
+  let claims : Map[String, Json] = {
+    "profile": Json::object({ "name": Json::string("Alice") }),
+  }
+  let issued = @moonsdjwt.issue_sd_jwt(
+    claims,
+    @moonsdjwt.ClaimFrame::from_claims(claims, ["profile"]),
+    @jws.JwkSigner::new(priv_key),
+  )
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  let wallet = @moonsdjwt.HolderCredential::receive(issued.compact[:], verifier)
+  guard wallet.entries[0].disclosure.claim_value is Object(obj) else {
+    fail("missing profile object")
+  }
+  obj["name"] = Json::string("edited")
+  let prepared = wallet.prepare(["*"])
+  assert_eq(
+    Json::object(prepared.preview.processed_payload),
+    Json::object(claims),
+  )
+  prepared.preview.processed_payload.clear()
+  prepared.preview.disclosed_paths.clear()
+  let token = prepared.present()
+  let result = @moonsdjwt.verify_presentation(token[:], verifier)
+  assert_true(result.check_claim("profile.name", StringEquals("Alice")))
+  assert_eq(wallet.prepare([]).present(), wallet.present([]))
+}
+
+///|
 test "issuer rejects reserved digest fields even outside the disclosure frame" {
   let (priv_key, _, _, _) = make_test_keys()
   let signer = @jws.JwkSigner::new(priv_key)
