@@ -30,7 +30,8 @@ fn run_agent_delegation_demo() -> Unit raise {
     }),
   }
 
-  let frame = @sdjwt.ClaimFrame::from_paths(
+  let frame = @sdjwt.ClaimFrame::from_claims(
+    grant_claims,
     [
       "workspace_root", "user_email", "allowed_tools[0]", "allowed_tools[1]", "allowed_tools[2]",
       "db_scope.schema", "db_scope.read_only",

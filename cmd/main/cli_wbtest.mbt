@@ -528,3 +528,41 @@ test "CLI leeway only applies with a clock and does not force key binding" {
   assert_eq(no_clock.exit_code, 2)
   assert_true(no_clock.stderr.contains("--now"))
 }
+
+///|
+test "CLI issue merges repeated disclosure paths and rejects partial matches" {
+  let key = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}"
+  let claims = "{\"iss\":\"issuer\",\"email\":\"private@example.com\",\"roles\":[\"staff\",\"editor\"],\"optional\":null}"
+  let issued = run_cli_args(
+    [
+      "issue", "--claims", claims, "--issuer-jwk", key, "--disclose", "email, optional",
+      "--disclose", "roles[*],email",
+    ][:],
+  )
+  assert_eq(issued.exit_code, 0)
+  let credential = @sdjwt.HolderCredential::from_unverified(issued.stdout[:])
+  assert_eq(credential.disclosed_paths().length(), 4)
+  let minimal = credential.present([])
+  let verifier = @jws.JwkVerifier::new(
+    @jws.PrivateJwk::parse(key[:]).to_public(),
+  )
+  let verified = @sdjwt.verify_presentation(minimal[:], verifier)
+  assert_false(verified.processed_payload.contains("email"))
+  assert_false(verified.processed_payload.contains("optional"))
+  assert_eq(verified.require_path("roles"), Json::array([]))
+  for
+    bad in [
+      "emali", "roles[2]", "roles[*].name", "email,,optional", "email,", " ", "",
+    ] {
+    let failure = run_cli_args(
+      [
+        "issue", "--claims", claims, "--issuer-jwk", key, "--disclose", "email",
+        "--disclose", bad, "--json",
+      ][:],
+    )
+    assert_eq(failure.exit_code, 2)
+    assert_eq(failure.stdout, "")
+    assert_true(failure.stderr.contains("--disclose"))
+    assert_false(failure.stderr.contains("private@example.com"))
+  }
+}

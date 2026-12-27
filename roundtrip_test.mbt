@@ -137,3 +137,121 @@ test "SHA-512 issuance + JWS Flattened JSON Serialization roundtrip" {
     Some(Json::string("u1@example.com")),
   )
 }
+
+///|
+test "checked frames validate real objects, arrays, and explicit null values" {
+  let claims : Map[String, Json] = {
+    "profile": Json::object({ "email": Json::null() }),
+    "items": Json::array([Json::object({ "code": Json::string("private") })]),
+    "empty": Json::array([]),
+  }
+  let frame = @moonsdjwt.ClaimFrame::from_claims(
+    claims,
+    ["profile.email", "items[0].code", "empty[*]"],
+    decoys=2,
+  )
+  assert_eq(frame.decoys, 2)
+  assert_eq(frame.array_all.get("empty"), Some(true))
+  for
+    path in [
+      "missing", "profile.emali", "profile.email.child", "profile[0]", "profile[*]",
+      "items[1]", "items.code", "items[0].wrong", "empty[0]", "items[*].code", "items[-1]",
+      "items[4294967296]", "profile.*", "",
+    ] {
+    try {
+      let _ = @moonsdjwt.ClaimFrame::from_claims(claims, ["profile.email", path])
+      fail("expected invalid disclosure path " + path)
+    } catch {
+      @moonsdjwt.InvalidClaimPath(_) => ()
+      err => raise err
+    }
+  }
+  let template = @moonsdjwt.ClaimFrame::from_paths(["optional"])
+  assert_eq(template.conceal.get("optional"), Some(true))
+  try {
+    let _ = @moonsdjwt.ClaimFrame::from_paths(["items[*].code"])
+    fail("a wildcard must not silently drop the suffix")
+  } catch {
+    @moonsdjwt.InvalidClaimPath(_) => ()
+    err => raise err
+  }
+}
+
+///|
+test "overlapping selections retain ancestor order without revealing siblings" {
+  let (priv_key, pub_key, _, _) = make_test_keys()
+  let claims : Map[String, Json] = {
+    "user": Json::object({
+      "contacts": Json::array([
+        Json::object({
+          "name": Json::string("Alice"),
+          "phone": Json::string("private"),
+        }),
+      ]),
+      "email": Json::string("hidden"),
+    }),
+  }
+  let frame = @moonsdjwt.ClaimFrame::from_claims(claims, [
+    "user", "user.email", "user.contacts[*]", "user.contacts[0].name", "user.contacts[0].phone",
+  ])
+  let issued = @moonsdjwt.issue_sd_jwt(
+    claims,
+    frame,
+    @jws.JwkSigner::new(priv_key),
+  )
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  let wallet = @moonsdjwt.HolderCredential::receive(issued.compact[:], verifier)
+  assert_true(wallet.select_disclosures([]).is_empty())
+  let leaf = "user.contacts[0].name"
+  let minimal = wallet.select_disclosures([leaf, leaf, "user"])
+  assert_eq(minimal.length(), 3)
+  assert_eq(minimal[0].claim_name, Some("user"))
+  assert_eq(minimal[1].claim_name, None)
+  assert_eq(minimal[2].claim_name, Some("name"))
+  let token = wallet.present([leaf])
+  let result = @moonsdjwt.verify_presentation(token[:], verifier)
+  assert_true(result.check_claim(leaf, StringEquals("Alice")))
+  assert_eq(result.disclosed_count, 3)
+  assert_eq(
+    result.require_path("user.contacts[0]"),
+    Json::object({ "name": Json::string("Alice") }),
+  )
+  let all = wallet.select_disclosures(["*"])
+  assert_eq(all.length(), 5)
+  assert_eq(
+    wallet.select_disclosures(["user.*", leaf, "user.contacts[*]", "user.*"]),
+    all,
+  )
+  assert_eq(wallet.select_disclosures(["user.contacts[*]", leaf]).length(), 4)
+  try {
+    let _ = wallet.select_disclosures(["*", "missing"])
+    fail("every selector must match even when * is present")
+  } catch {
+    @moonsdjwt.InvalidClaimPath(_) => ()
+    err => raise err
+  }
+}
+
+///|
+test "issuer rejects reserved digest fields even outside the disclosure frame" {
+  let (priv_key, _, _, _) = make_test_keys()
+  let signer = @jws.JwkSigner::new(priv_key)
+  let reserved = Json::object({ "_sd": Json::array([]) })
+  for
+    claims in [
+      { "clear": reserved },
+      { "items": Json::array([Json::array([reserved])]) },
+    ] {
+    try {
+      let _ = @moonsdjwt.issue_sd_jwt(
+        claims,
+        @moonsdjwt.ClaimFrame::from_paths(["items[0].code"]),
+        signer,
+      )
+      fail("unexpected nested reserved key")
+    } catch {
+      @moonsdjwt.ReservedClaimName("_sd") => ()
+      err => raise err
+    }
+  }
+}

@@ -168,7 +168,9 @@ function testMoonBitIssueAndPresentVerifiedByNode(runner, artifact) {
       "--claims",
       JSON.stringify(claims),
       "--disclose",
-      "given_name,address.city,address.country,roles[0],roles[1],secret",
+      "given_name,address.city,address.country,secret",
+      "--disclose",
+      "roles[*]",
       "--decoys",
       "2",
       "--issuer-jwk",
@@ -208,6 +210,9 @@ function testMoonBitIssueAndPresentVerifiedByNode(runner, artifact) {
     const issParsed = parseJwt(issJwt);
     assert.equal(issParsed.header.typ, "dc+sd-jwt");
     assert.equal(issParsed.payload._sd_alg, row.sdAlg);
+    assert.equal(Object.hasOwn(issParsed.payload, "secret"), false);
+    assert.equal(Object.hasOwn(issParsed.payload, "given_name"), false);
+    assert.ok(issParsed.payload.roles.every(role => typeof role["..."] === "string"));
 
     const digests = new Set();
     collectEmbeddedDigests(issParsed.payload, digests);

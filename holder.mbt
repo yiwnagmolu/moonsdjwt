@@ -344,40 +344,55 @@ pub fn HolderCredential::select_disclosures(
   self : HolderCredential,
   selected_paths : Array[String],
 ) -> Array[Disclosure] raise SdJwtError {
-  let by_digest : Map[String, DisclosedClaimEntry] = Map([])
-  for entry in self.entries {
-    by_digest[entry.digest] = entry
+  if selected_paths.is_empty() {
+    return []
   }
-  let needed_digests : Map[String, Bool] = Map([])
+  // Index exact selectors once. Only wildcard selectors need prefix matching.
+  let matched : Map[String, Bool] = Map([])
+  let wildcards : Array[String] = []
   for sel in selected_paths {
     if sel.is_empty() {
       raise InvalidClaimPath("empty selector in selected_paths")
     }
-    let mut matched = false
-    for entry in self.entries {
+    if matched.contains(sel) {
+      continue
+    }
+    matched[sel] = false
+    if sel == "*" || sel.has_suffix(".*") || sel.has_suffix("[*]") {
+      wildcards.push(sel)
+    }
+  }
+  let parents : Map[String, Bool] = Map([])
+  let out : Array[Disclosure] = []
+  // Parents are indexed before their children. Walking backwards propagates
+  // each selected child's dependency exactly once, even for shared ancestors.
+  for i = self.entries.length() - 1; i >= 0; i = i - 1 {
+    let entry = self.entries[i]
+    let mut needed = !parents.is_empty() && parents.contains(entry.digest)
+    if matched.contains(entry.path) {
+      matched[entry.path] = true
+      needed = true
+    }
+    for sel in wildcards {
       if entry_matches_selector(entry.path, sel) {
-        matched = true
-        let mut cur : DisclosedClaimEntry? = Some(entry)
-        while cur is Some(e) {
-          needed_digests[e.digest] = true
-          cur = match e.parent_digest {
-            Some(pd) => by_digest.get(pd)
-            None => None
-          }
-        }
+        matched[sel] = true
+        needed = true
       }
     }
-    if !matched {
+    if needed {
+      out.push(entry.disclosure)
+      if entry.parent_digest is Some(parent) {
+        parents[parent] = true
+      }
+    }
+  }
+  for sel in selected_paths {
+    if matched.get(sel) != Some(true) {
       raise InvalidClaimPath("no disclosure matches path selector: " + sel)
     }
   }
-  // Emit in credential discovery order (parent-before-child) without duplicates.
-  let out : Array[Disclosure] = []
-  for entry in self.entries {
-    if needed_digests.contains(entry.digest) {
-      out.push(entry.disclosure)
-    }
-  }
+  // Restore credential discovery order (parent before child).
+  out.rev_in_place()
   out
 }
 

@@ -214,7 +214,7 @@ fn parse_claim_path(path : StringView) -> Array[PathSegment] raise SdJwtError {
   }
   let parts : Array[StringView] = path.split(".").collect()
   let out : Array[PathSegment] = []
-  for part in parts {
+  for pos, part in parts {
     if part.is_empty() {
       raise InvalidClaimPath("empty segment in claim path: " + path.to_owned())
     }
@@ -229,6 +229,11 @@ fn parse_claim_path(path : StringView) -> Array[PathSegment] raise SdJwtError {
         let field = part.clamped_view(start=0, end=open_idx).to_owned()
         let inner = part.clamped_view(start=open_idx + 1, end=part.length() - 1)
         if inner == "*" {
+          if pos + 1 != parts.length() {
+            raise InvalidClaimPath(
+              "use explicit indices for nested array fields: " + path.to_owned(),
+            )
+          }
           out.push(ArrAll(field))
         } else {
           match parse_int_digits(inner) {
@@ -299,13 +304,7 @@ fn insert_path_segments(
         let child = get_or_create_nested(frame, name)
         insert_path_segments(child, segs, pos + 1)
       }
-    ArrAll(field) =>
-      if is_last {
-        frame.array_all[field] = true
-      } else {
-        // Recursive nested path on index 0 as template when [*] appears mid-path
-        frame.array_all[field] = true
-      }
+    ArrAll(field) => frame.array_all[field] = true
     ArrIdx(field, idx) =>
       if is_last {
         let list = match frame.array_indices.get(field) {
@@ -331,6 +330,8 @@ fn insert_path_segments(
 /// - flat & structured: `"given_name"`, `"address.street_address"`
 /// - recursive: `["address", "address.street_address"]`
 /// - array elements: `"nationalities[1]"`, `"nationalities[*]"`, `"items[0].secret"`
+/// This builds a reusable template without checking for missing claims.
+/// Use from_claims to check all paths against a specific payload.
 pub fn ClaimFrame::from_paths(
   paths : Array[String],
   decoys~ : Int32 = 0,
@@ -341,6 +342,68 @@ pub fn ClaimFrame::from_paths(
     insert_path_segments(root, segs, 0)
   }
   root
+}
+
+///|
+/// Check each disclosure path against the supplied claims and build its frame.
+/// Null is a present value. A terminal [*] requires an array, possibly empty.
+/// Revalidate if the payload changes before issuance.
+pub fn ClaimFrame::from_claims(
+  claims : Map[String, Json],
+  paths : Array[String],
+  decoys~ : Int32 = 0,
+) -> ClaimFrame raise SdJwtError {
+  let root = ClaimFrame::new(decoys~)
+  for path in paths {
+    let segments = parse_claim_path(path[:])
+    for segment in segments {
+      let name = match segment {
+        Prop(key) | ArrIdx(key, _) | ArrAll(key) => key
+      }
+      if name == "_sd" ||
+        name == "_sd_alg" ||
+        name == "..." ||
+        name.contains("*") ||
+        name.contains("]") {
+        raise InvalidClaimPath("invalid disclosure path: " + path)
+      }
+    }
+    if lookup_claim(claims, segments) is None {
+      raise InvalidClaimPath("no matching claim for disclosure path: " + path)
+    }
+    insert_path_segments(root, segments, 0)
+  }
+  root
+}
+
+///|
+// Walk concrete paths without treating JSON null as an absent property.
+// The parser only permits ArrAll in the last position.
+fn lookup_claim(
+  claims : Map[String, Json],
+  segments : Array[PathSegment],
+) -> Json? {
+  let mut current = Json::object(claims)
+  for segment in segments {
+    guard current is Object(obj) else { return None }
+    match segment {
+      Prop(key) => {
+        guard obj.get(key) is Some(value) else { return None }
+        current = value
+      }
+      ArrIdx(key, idx) => {
+        guard obj.get(key) is Some(Array(items)) && idx < items.length() else {
+          return None
+        }
+        current = items[idx]
+      }
+      ArrAll(key) => {
+        guard obj.get(key) is Some(Array(items)) else { return None }
+        current = Json::array(items)
+      }
+    }
+  }
+  Some(current)
 }
 
 ///|
@@ -461,7 +524,10 @@ fn transform_field_value(
                         is_root=false,
                       ),
                     )
-                  _ => item
+                  _ => {
+                    ensure_no_reserved_nested(item)
+                    item
+                  }
                 }
               None => {
                 ensure_no_reserved_nested(item)
@@ -506,6 +572,9 @@ fn ensure_no_reserved_nested(val : Json) -> Unit raise SdJwtError {
     Object(m) => {
       if m.contains("_sd_alg") {
         raise NestedSdAlg
+      }
+      if m.contains("_sd") {
+        raise ReservedClaimName("_sd")
       }
       if m.contains("...") {
         raise ReservedClaimName("...")

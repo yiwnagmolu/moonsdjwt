@@ -126,6 +126,7 @@ pub(all) struct ClaimFrame {
 pub fn ClaimFrame::conceal_array_all(Self, String, decoys? : Int32) -> Self
 pub fn ClaimFrame::conceal_array_indices(Self, String, Array[Int32], decoys? : Int32) -> Self
 pub fn ClaimFrame::conceal_field(Self, String) -> Self
+pub fn ClaimFrame::from_claims(Map[String, @json.Json], Array[String], decoys? : Int32) -> Self raise SdJwtError
 pub fn ClaimFrame::from_paths(Array[String], decoys? : Int32) -> Self raise SdJwtError
 pub fn ClaimFrame::new(decoys? : Int32) -> Self
 pub fn ClaimFrame::with_nested(Self, String, Self) -> Self

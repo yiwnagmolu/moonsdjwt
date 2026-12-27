@@ -35,7 +35,8 @@ fn run_eudi_pid_demo() -> Unit raise {
 
   // Recursive selective disclosure (`age_equal_or_over` and its sub-claims),
   // nested structured `address`, array elements `nationalities`, + 2 decoy digests.
-  let frame = @sdjwt.ClaimFrame::from_paths(
+  let frame = @sdjwt.ClaimFrame::from_claims(
+    pid_claims,
     [
       "given_name", "family_name", "birthdate", "address.street_address", "address.locality",
       "address.country", "age_equal_or_over", "age_equal_or_over.18", "age_equal_or_over.21",

@@ -6,7 +6,7 @@ pub(all) struct CliOutcome {
 }
 
 ///|
-let cli_version : String = "moonsdjwt 0.1.7"
+let cli_version : String = "moonsdjwt 0.1.8"
 
 ///|
 fn usage_text() -> String {
@@ -17,6 +17,7 @@ fn usage_text() -> String {
   "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-or-jwks-json> [--signature-index <n>] [--require-kb] [--holder-jwk <jwk-or-jwks-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch> [--leeway <seconds>] [--kb-max-age <seconds>]] [--require-claim <name>] [--require-path <path>] [--require-true <path>] [--require-string <path> <value>] [--require-member <path> <value>] [--json]\n" +
   "    --aud, --nonce, --holder-jwk, --holder-jwks or --kb-max-age require a KB-JWT.\n" +
   "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--format <compact|flattened|general>] [--json]\n" +
+  "    Repeat --disclose to combine paths. All paths must match the supplied claims.\n" +
   "  moonsdjwt present <sd-jwt-or-json> [--select <comma-paths>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--format <compact|flattened|general>] [--json]\n"
 }
 
@@ -620,7 +621,7 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
   let mut claims_str : String? = None
   let mut issuer_jwk_str : String? = None
   let mut holder_jwk_str : String? = None
-  let mut disclose_csv = ""
+  let disclosure_paths : Array[String] = []
   let mut decoys = 0
   let mut alg_opt : String? = None
   let mut hash_str = "sha-256"
@@ -661,7 +662,17 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
     } else if arg == "--disclose" {
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
-          disclose_csv = v
+          for part in v.split(",") {
+            let path = part.trim().to_owned()
+            if path.is_empty() || path.has_prefix("--") {
+              return {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Invalid --disclose: expected a non-empty claim path\n",
+              }
+            }
+            disclosure_paths.push(path)
+          }
           i = next
         }
         Err(e) => return e
@@ -803,7 +814,11 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
         stderr: "Invalid --hash: " + err.to_string(),
       }
   }
-  let frame = @sdjwt.ClaimFrame::from_paths(parse_csv(disclose_csv), decoys~) catch {
+  let frame = @sdjwt.ClaimFrame::from_claims(
+    claims_map,
+    disclosure_paths,
+    decoys~,
+  ) catch {
     err =>
       return {
         exit_code: 2,

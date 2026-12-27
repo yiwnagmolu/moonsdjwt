@@ -9,7 +9,7 @@
 
 ## 亲手试试 · 证明已满 18 岁，保留生日隐私
 
-**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.7/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
+**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.8/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
 
 下载后用浏览器打开。签发方已签署“已满 18 岁”这一独立声明，商户可以直接核验它，无需知道生日。
 
@@ -100,7 +100,8 @@ fn flow_example() -> Unit raise {
   }
 
   // 递归声明可选择性披露路径，并加入 2 个诱饵摘要
-  let frame = @sdjwt.ClaimFrame::from_paths(
+  let frame = @sdjwt.ClaimFrame::from_claims(
+    claims,
     ["given_name", "email", "age_equal_or_over", "age_equal_or_over.18", "age_equal_or_over.21", "nationalities[*]"],
     decoys=2,
   )
@@ -180,7 +181,8 @@ moon run cmd/main -- --version
 # 1. 签发 SD-JWT（支持 compact / flattened / general 三种输出格式）
 moon run cmd/main -- issue \
   --claims '{"iss":"https://issuer.example","age_equal_or_over":{"18":true},"secret":"hidden"}' \
-  --disclose age_equal_or_over,age_equal_or_over.18,secret \
+  --disclose age_equal_or_over,age_equal_or_over.18 \
+  --disclose secret \
   --decoys 2 \
   --issuer-jwk '{"kty":"EC","crv":"P-256","d":"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE"}' \
   --holder-jwk '{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}' \
@@ -211,6 +213,21 @@ moon run cmd/main -- inspect "<SD-JWT+KB>" --signature-index 0 --json
 ```
 
 ---
+
+## 签发前检查披露范围
+
+CLI `issue` 合并所有 `--disclose` 参数，再逐条核对输入的 `--claims`。例如，`--disclose email --disclose 'roles[*]'` 会分别隐藏邮箱和每个角色。若误写成 `emali`，命令返回退出码 2，不输出凭证。省略 `--disclose` 表示不隐藏字段。
+
+| 签发路径 | 作用 |
+| --- | --- |
+| `address.city` | 隐藏城市，地址中的其他明文字段仍然可见 |
+| `address,address.city` | 地址和城市分别生成披露项，出示城市时自动带上父项 |
+| `items[0].secret` | 仅隐藏第一个对象的 `secret` 字段 |
+| `items[*]` | 将每个数组元素作为独立披露项，允许空数组 |
+
+库调用可使用 `ClaimFrame::from_claims(claims, paths)`。路径指向 `null` 时视为存在，缺少字段、容器类型不匹配或下标越界时抛出 `InvalidClaimPath`。检查发生在创建规则时，修改载荷后请重新创建规则。若需跨凭证复用包含可选字段的模板，可使用 `ClaimFrame::from_paths(paths)`，它只检查路径语法。
+
+**升级注意**：签发路径中的 `[*]` 只能出现在末尾。以前 `items[*].secret` 会忽略后缀并隐藏整个元素。请按实际下标分别写出 `items[0].secret`、`items[1].secret` 等路径。
 
 ## 如何检查已验证的字段
 

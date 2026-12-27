@@ -6,3 +6,7 @@ import {
   "yiwnagmolu/moonsdjwt/crypto",
   "yiwnagmolu/moonsdjwt/jws",
 }
+
+import {
+  "moonbitlang/core/bench",
+} for "test"

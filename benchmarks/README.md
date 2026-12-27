@@ -1,5 +1,26 @@
 # moonsdjwt 性能基准
 
+## 0.1.7 与 0.1.8 持有者字段选择对比
+
+使用同一份 [MoonBit 微基准](../holder_bench_test.mbt)，从包含 256 项扁平字段的凭证中按精确路径选择 1 项或 128 项。仅计量 `HolderCredential::select_disclosures`，不含进程启动、签发、接收、序列化和签名。通配符和递归字段不在此组测量中。
+
+| 后端 | 选择项数 | 0.1.7 平均耗时 | 0.1.8 平均耗时 |
+| --- | ---: | ---: | ---: |
+| wasm-gc | 1 | 37.17 µs | 3.17 µs |
+| wasm-gc | 128 | 335.48 µs | 18.73 µs |
+| wasm | 1 | 56.00 µs | 5.80 µs |
+| wasm | 128 | 547.49 µs | 40.42 µs |
+| js | 1 | 69.21 µs | 5.23 µs |
+| js | 128 | 465.11 µs | 28.54 µs |
+
+在 Windows 10.0.26100、Ryzen 7 5800H、Node v24.21.0 和 Moon 0.1.20261104 上运行，每组取 `moon bench` 报告的 10 批次均值。旧版使用 `v0.1.7` 源码，只复制新版的 `holder_bench_test.mbt` 和带测试依赖的根目录 `moon.pkg`。在两个版本的根目录分别执行以下命令。
+
+```bash
+moon bench holder_bench_test.mbt --release --target wasm-gc
+moon bench holder_bench_test.mbt --release --target wasm
+moon bench holder_bench_test.mbt --release --target js
+```
+
 ## 0.1.1 与 0.1.2 端到端对比
 
 本基准对比 `v0.1.1`（基线提交 `78be51ec`）与 `0.1.2` 候选版（提交 `4d09a8a8`）在真实命令行工作流中的端到端耗时变化。`0.1.2` 的核心优化包括：P-256 与 Ed25519 4 齿固定基点 Comb 预计算表（`p256_comb_table`、`ed_comb_table`）、扩展欧几里得模逆（EGCD `mod_inv`）、`UInt64` 4×64 位肢扫位、预计算公钥签名 `ed25519_sign_with_public`、单遍零切片 `parse_compact_jws`、零分配 `compute_presentation_sd_hash`、惰性构造 Issuer 熵源的 `SaltGen`、单次解析的 `HolderCredential::receive` 以及单遍计数的 `AuditReport::to_json`。

@@ -30,7 +30,7 @@ fn make_presentation(selection : String) -> Json raise {
   claims["iss"] = Json::string("https://issuer.example")
   let issued = @sdjwt.issue_sd_jwt(
     claims,
-    @sdjwt.ClaimFrame::from_paths(personal.keys().to_array(), decoys=2),
+    @sdjwt.ClaimFrame::from_claims(claims, personal.keys().to_array(), decoys=2),
     @jws.JwkSigner::new(issuer),
     holder_jwk=holder.to_public(),
     typ="demo+sd-jwt",

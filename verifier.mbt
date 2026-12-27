@@ -91,26 +91,10 @@ pub fn VerifiedPresentation::require_path(
       _ => raise InvalidClaimPath("expected an exact claim path: " + path)
     }
   }
-  let mut current = Json::object(self.processed_payload)
-  for segment in segments {
-    guard current is Object(obj) else { raise MissingRequiredClaim(path) }
-    match segment {
-      Prop(key) => {
-        guard obj.get(key) is Some(value) else {
-          raise MissingRequiredClaim(path)
-        }
-        current = value
-      }
-      ArrIdx(key, idx) => {
-        guard obj.get(key) is Some(Array(items)) && idx < items.length() else {
-          raise MissingRequiredClaim(path)
-        }
-        current = items[idx]
-      }
-      ArrAll(_) => raise InvalidClaimPath(path)
-    }
+  match lookup_claim(self.processed_payload, segments) {
+    Some(value) => value
+    None => raise MissingRequiredClaim(path)
   }
-  current
 }
 
 ///|
