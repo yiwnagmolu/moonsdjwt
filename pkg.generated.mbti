@@ -180,6 +180,7 @@ pub fn HolderCredential::disclosed_paths(Self) -> Array[String]
 pub fn HolderCredential::from_unverified(StringView, max_depth? : Int32) -> Self raise SdJwtError
 pub fn HolderCredential::present(Self, Array[String], key_binding? : KeyBindingRequest) -> String raise SdJwtError
 pub fn HolderCredential::present_to_presentation(Self, Array[String], key_binding? : KeyBindingRequest) -> SdJwtPresentation raise SdJwtError
+pub fn HolderCredential::preview(Self, Array[String], max_depth? : Int32) -> PresentationPreview raise SdJwtError
 pub fn HolderCredential::receive(StringView, &@jws.Verifier, policy? : VerificationPolicy) -> Self raise SdJwtError
 pub fn HolderCredential::select_disclosures(Self, Array[String]) -> Array[Disclosure] raise SdJwtError
 
@@ -206,6 +207,12 @@ pub(all) struct KeyBindingRequest {
   aud : String
   nonce : String
   iat : Int64
+}
+
+pub struct PresentationPreview {
+  disclosed_paths : Array[String]
+  automatic_paths : Array[String]
+  processed_payload : Map[String, @json.Json]
 }
 
 pub(all) enum SaltSource {

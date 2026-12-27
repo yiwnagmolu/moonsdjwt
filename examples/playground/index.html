@@ -42,6 +42,8 @@ label:hover{color:var(--blue)}
 #merchant.rejected #status{background:#522f47;color:#ffbfaf}
 #merchant button{background:#344a78;color:white}
 #merchant button:hover{background:#435d94}
+#merchant #send{background:#75eabb;color:#132248}
+#merchant #send:hover{background:#9ff2da}
 #merchant .replay{background:#ffded3;color:#591d17}
 #merchant .replay:hover{background:#ffceba}
 #received:empty{margin:0}
@@ -74,7 +76,7 @@ footer{margin:16px 3px 0;color:var(--gray);flex-wrap:wrap;font-size:13px}
 <article>
   <section>
     <div><h2>我的钱包</h2><small id="count"></small></div>
-    <p>每次修改选择，钱包都会重新生成出示凭证。</p>
+    <p>勾选字段即可预览。确认出示后，钱包才会签名。</p>
     <div id="fields"></div>
     <div class="actions">
       <button id="age">仅证明年龄</button><button id="all">全选</button><button id="clear">清空</button>
@@ -85,11 +87,14 @@ footer{margin:16px 3px 0;color:var(--gray);flex-wrap:wrap;font-size:13px}
     <p id="message"></p>
     <div id="received"></div>
     <p id="reason" hidden></p>
-    <div class="actions"><button id="replay">尝试向另一商户重放</button></div>
+    <div class="actions">
+      <button id="send">确认出示并验签</button>
+      <button id="replay" hidden>尝试向另一商户重放</button>
+    </div>
   </section>
 </article>
 <details>
-  <summary>查看验证结果和 SD-JWT+KB 原文</summary>
+  <summary>查看可见字段和 SD-JWT+KB 原文</summary>
   <p>签发方标识（iss）和持有者公钥（cnf）始终随凭证出示。商户还需自行判断已验证的字段是否满足业务要求。</p>
   <pre id="payload"></pre>
   <b>出示凭证</b>
@@ -109,6 +114,7 @@ const names = {age_over_18:"已满 18 岁", name:"姓名", birthdate:"出生日�
 const boxes = [];
 let token = "";
 let replay = false;
+let selection = "age_over_18";
 
 function row(key, value, input) {
   const item = document.createElement(input ? "label" : "div");
@@ -120,13 +126,22 @@ function row(key, value, input) {
   return item;
 }
 
+function displayPayload(payload) {
+  byId("received").replaceChildren();
+  if (payload) {
+    for (const key of Object.keys(names)) byId("received").append(row(key, payload[key]));
+  }
+  byId("payload").textContent = payload ? JSON.stringify(payload, null, 2) : "";
+}
+
 function verify() {
   const result = JSON.parse(sdk.verify(token, replay));
   const accepted = Boolean(result.payload && result.bound);
   byId("merchant").classList.toggle("rejected", !accepted);
   byId("recipient").textContent = replay ? "另一商户" : "商户收到的内容";
   byId("status").textContent = accepted ? "✓ 验签通过" : "验证拒绝";
-  byId("received").replaceChildren();
+  byId("send").hidden = true;
+  byId("replay").hidden = false;
   byId("reason").hidden = accepted;
   byId("reason").textContent = result.error || "";
   byId("message").textContent = accepted
@@ -134,27 +149,34 @@ function verify() {
     : replay && result.error?.includes("'aud' mismatch")
       ? "原凭证绑定了 shop.example。另一商户的地址不同，因此受众校验失败。"
       : "无法验证此凭证。";
-  if (accepted) {
-    for (const key of Object.keys(names)) byId("received").append(row(key, result.payload[key]));
-  }
-  byId("payload").textContent = JSON.stringify(result.payload || result, null, 2);
+  displayPayload(accepted ? result.payload : null);
   byId("compact").textContent = token;
   byId("replay").textContent = replay ? "返回原商户验证" : "尝试向另一商户重放";
   byId("replay").classList.toggle("replay", replay);
 }
 
-function showPresentation(response, count) {
-  token = response.token;
+function showPreview(response, count) {
+  token = "";
   replay = false;
   byId("count").textContent = "已选 " + count + " / " + boxes.length + " 项";
-  verify();
+  byId("merchant").classList.remove("rejected");
+  byId("recipient").textContent = "出示前预览";
+  byId("status").textContent = "待确认";
+  byId("message").textContent = "商户还会看到签发方标识和持有者公钥。";
+  byId("reason").hidden = true;
+  byId("reason").textContent = "";
+  byId("send").hidden = false;
+  byId("replay").hidden = true;
+  byId("compact").textContent = "确认出示后生成";
+  displayPayload(response.payload);
 }
-function update(selection) {
-  if (selection) for (const box of boxes) box.checked = selection.includes(box.value);
+function update(preset) {
+  if (preset) for (const box of boxes) box.checked = preset.includes(box.value);
   const selected = boxes.filter(box => box.checked).map(box => box.value);
-  const response = JSON.parse(sdk.present(selected.join(",")));
+  selection = selected.join(",");
+  const response = JSON.parse(sdk.preview(selection));
   if (response.error) throw new Error(response.error);
-  showPresentation(response, selected.length);
+  showPreview(response, selected.length);
 }
 window.addEventListener("error", () => {
   byId("status").textContent = "运行失败";
@@ -162,8 +184,9 @@ window.addEventListener("error", () => {
   byId("message").textContent = "请重新打开完整的演示文件。";
   byId("payload").textContent = byId("compact").textContent = "";
   byId("replay").disabled = true;
+  byId("send").disabled = true;
 });
-const initial = JSON.parse(sdk.present("age_over_18"));
+const initial = JSON.parse(sdk.preview(selection));
 for (const key of Object.keys(names)) {
   const box = document.createElement("input");
   box.type = "checkbox";
@@ -176,8 +199,14 @@ for (const key of Object.keys(names)) {
 byId("age").onclick = () => update(["age_over_18"]);
 byId("all").onclick = () => update(Object.keys(names));
 byId("clear").onclick = () => update([]);
+byId("send").onclick = () => {
+  const response = JSON.parse(sdk.present(selection));
+  if (response.error) throw new Error(response.error);
+  token = response.token;
+  verify();
+};
 byId("replay").onclick = () => { replay = !replay; verify(); };
-showPresentation(initial, 1);
+showPreview(initial, 1);
 </script>
 </body>
 </html>

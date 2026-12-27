@@ -14,6 +14,37 @@ test "CLI issue -> present -> verify -> audit -> inspect dispatch" {
     ][:],
   )
   assert_eq(issued_res.exit_code, 0)
+  let unchecked = run_cli_args(["preview", issued_res.stdout][:])
+  assert_eq(unchecked.exit_code, 0)
+  assert_true(unchecked.stdout.contains("NOT CHECKED"))
+  assert_false(unchecked.stdout.contains("Alice"))
+  for cmd in ["preview", "present"] {
+    let wrong = run_cli_args(
+      [cmd, issued_res.stdout, "--issuer-jwk", hold_pub][:],
+    )
+    assert_eq(wrong.exit_code, 1)
+    assert_eq(wrong.stdout, "")
+    for
+      flags in [
+        ["--issuer-jwk", "{}"],
+        ["--select", "given_name,"],
+        ["--select", ""],
+        ["--select", "given_name", "--select", "email"],
+        ["--aud", "merchant"],
+      ] {
+      let invalid = run_cli_args([cmd, issued_res.stdout, ..flags][:])
+      assert_eq(invalid.exit_code, 2)
+      assert_eq(invalid.stdout, "")
+    }
+  }
+  assert_eq(
+    run_cli_args(["preview", issued_res.stdout, "--holder-jwk", hold_priv][:]).exit_code,
+    2,
+  )
+  assert_eq(
+    run_cli_args(["preview", issued_res.stdout, "--select", "missing"][:]).exit_code,
+    1,
+  )
 
   let pres_res = run_cli_args(
     [
@@ -95,11 +126,28 @@ test "CLI --version, --format flattened/general JWS JSON, and JWKS verification"
   assert_eq(flat_issue.exit_code, 0)
   assert_true(flat_issue.stdout.contains("\"protected\""))
   assert_true(flat_issue.stdout.contains("\"disclosures\""))
+  let preview = run_cli_args(
+    [
+      "preview",
+      flat_issue.stdout,
+      "--issuer-jwks",
+      jwks,
+      "--select",
+      "given_name",
+      "--json",
+    ][:],
+  )
+  assert_eq(preview.exit_code, 0)
+  assert_true(preview.stdout.contains("\"issuer_signature_verified\": true"))
+  assert_true(preview.stdout.contains("\"given_name\": \"Bob\""))
+  assert_false(preview.stdout.contains("bob@example.com"))
 
   let gen_pres = run_cli_args(
     [
       "present",
       flat_issue.stdout,
+      "--issuer-jwk",
+      iss_pub_ec,
       "--select",
       "given_name",
       "--holder-jwk",

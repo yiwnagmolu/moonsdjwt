@@ -4,6 +4,8 @@ package "yiwnagmolu/moonsdjwt/examples/playground"
 // Values
 pub fn present(String) -> String
 
+pub fn preview(String) -> String
+
 pub fn verify(String, Bool) -> String
 
 // Errors

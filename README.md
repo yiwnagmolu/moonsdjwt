@@ -9,15 +9,16 @@
 
 ## 亲手试试 · 证明已满 18 岁，保留生日隐私
 
-**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.8/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
+**[下载离线演示（单个 HTML 文件）](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.9/moonsdjwt-demo.html)** · [查看 MoonBit 源码](examples/playground/demo.mbt) · [版本说明](CHANGELOG.md)
 
 下载后用浏览器打开。签发方已签署“已满 18 岁”这一独立声明，商户可以直接核验它，无需知道生日。
 
-1. 点击「全选」，再点「仅证明年龄」，对比商户收到的个人信息。
-2. 点击「清空」。签名仍然有效，但商户已无法确认年龄。
+1. 点击「全选」，再点「仅证明年龄」，对比两次预览。此时钱包还没有生成持有者签名。
+2. 点击「确认出示并验签」。商户可以验证年龄声明，姓名和生日仍然隐藏。
 3. 点击「尝试向另一商户重放」。同一份出示凭证会因接收方标识 `aud` 不匹配而被拒绝。
+4. 点击「清空」并再次确认出示。签名仍然有效，但商户已无法确认年龄。
 
-![钱包只出示已满 18 岁的声明，商户未收到姓名、生日、城市和国籍](examples/playground/preview.png)
+![钱包预览仅披露已满 18 岁的声明，姓名、生日、城市和国籍仍然隐藏](examples/playground/preview.png)
 
 签发、选择披露和验签都在浏览器本地执行。演示使用虚构身份、公开测试密钥、固定盐值种子、时间和挑战值，仅供学习。展开页面底部可查看完整验证结果，包括始终可见的签发方标识和持有者公钥。
 
@@ -40,7 +41,7 @@
   - 严格执行无填充 RFC 4648 Base64url 解码（拒绝 `=`、`+`、`/`、空白、非零尾随填充位与错位长度）。
   - 严格拒绝 `alg: "none"`、算法混淆、嵌套 `_sd_alg`、重复密钥名（`reject_duplicate_keys=true`）、保留字段名（`_sd` / `...`）覆盖、重复摘要、未引用 Disclosure 注入及超深递归结构（`max_depth` 防护）。
   - 支持 CLI 紧凑格式与 Section 8 Flattened / General JWS JSON Serialization 互相转换输出，以及 `--issuer-jwk` / `--holder-jwk` 直接传入 JWKS 密钥集。
-  - 提供离线结构审计器 `audit_token` 与命令行工具 `moonsdjwt inspect / audit / verify / issue / present / --version`。
+  - 提供离线结构审计器 `audit_token` 与命令行工具 `moonsdjwt inspect / audit / verify / issue / preview / present / --version`。
 
 ---
 
@@ -51,7 +52,7 @@
 | `yiwnagmolu/moonsdjwt` | RFC 9901 核心协议 | `ClaimFrame`、`issue_sd_jwt`、`HolderCredential`、`verify_presentation`、`verify_jws_json_presentation`、`verify_auto_presentation`、`audit_token`、`SdJwtPresentation`、`SdJwtJsonSerialization` |
 | `yiwnagmolu/moonsdjwt/jws` | JWK / JWS 与签名扩展抽象 | `Signer`、`Verifier`、`PrivateJwk`、`PublicJwk`、`JwkSigner`、`JwkVerifier`、`JwksVerifier`、`FnSigner`、`FnVerifier`、`extract_cnf_jwk` |
 | `yiwnagmolu/moonsdjwt/crypto` | 纯 MoonBit 密码原语 | `base64url_encode` / `base64url_decode`、`ct_eq`、`sha256` / `sha384` / `sha512`、`hmac_sha256` / `384` / `512`、`es256_sign` / `es256_verify`、`ed25519_sign` / `ed25519_verify` |
-| `yiwnagmolu/moonsdjwt/cmd/main` | `moonsdjwt` CLI 可执行入口 | `issue`、`present`、`verify`、`audit`、`inspect` 子命令 |
+| `yiwnagmolu/moonsdjwt/cmd/main` | `moonsdjwt` CLI 可执行入口 | `issue`、`preview`、`present`、`verify`、`audit`、`inspect` 子命令 |
 
 ---
 
@@ -118,8 +119,12 @@ fn flow_example() -> Unit raise {
 
   // 2) Holder 接收凭证并最小化呈现（仅披露 age_equal_or_over.18 与 nationalities[0]，自动携带父级 age_equal_or_over）
   let cred = @sdjwt.HolderCredential::receive(issued.compact[:], iss_verifier)
+  let selected = ["age_equal_or_over.18", "nationalities[0]"]
+  let preview = cred.preview(selected)
+  // 钱包可在本地显示预览，等待用户确认后再调用 present
+  println(Json::object(preview.processed_payload).stringify(indent=2))
   let presentation = cred.present(
-    ["age_equal_or_over.18", "nationalities[0]"],
+    selected,
     key_binding={
       signer: hold_signer,
       aud: "https://rp.example",
@@ -147,6 +152,10 @@ fn flow_example() -> Unit raise {
 }
 ```
 
+`cred.preview(selected)` 无需持有者私钥，不生成出示凭证。`disclosed_paths` 列出本次披露的路径，其中 `automatic_paths` 单独列出为访问子项而自动带上的父项。查看 `processed_payload` 可以发现随父项一起公开的明文字段。路径保留原始数组下标，结果数组则移除未披露元素。例如只披露 `roles[1]` 时，该元素可能出现在结果的 `roles[0]`。
+
+预览本身不验证签发方签名。需要验签时先使用 `HolderCredential::receive`，并在用户确认后对同一份凭证使用相同的选择列表。可运行 [EUDI PID 示例](examples/eudi_pid/main.mbt) 比较预览与实际验证结果。
+
 ### 2. 自定义外部签名器 / 验签器（如 WebCrypto / HSM）
 
 只需实现 `@jws.Signer` 或 `@jws.Verifier` trait，或使用 `@jws.FnSigner::new` / `@jws.FnVerifier::new` 闭包装配器即可接入任意外部密码后端：
@@ -173,6 +182,10 @@ if report.has_errors() {
 
 ## `moonsdjwt` 命令行工具
 
+`preview` 和 `present` 使用相同的 `--select` 规则。多个路径用逗号分隔，只传一次。省略此参数可隐藏全部可选项，明文字段仍然可见。
+
+传入可信的 `--issuer-jwk` 或 `--issuer-jwks` 可在预览和出示前核验签发方签名。省略密钥时，预览会显示 `NOT CHECKED` 或 `issuer_signature_verified: false`。接收方仍需通过 `verify` 检查时间、受众、挑战值和业务要求。
+
 ```bash
 # 查看帮助与版本
 moon run cmd/main -- --help
@@ -189,9 +202,16 @@ moon run cmd/main -- issue \
   --typ dc+sd-jwt \
   --format compact
 
-# 2. Holder 最小披露 + 生成 kb+jwt（支持从紧凑或 JWS JSON 凭证读取并导出 flattened/general JSON）
+# 2a. 签名前预览，automatic_paths 中会包含 age_equal_or_over
+moon run cmd/main -- preview "<SD-JWT-OR-JSON>" \
+  --select age_equal_or_over.18 \
+  --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
+  --json
+
+# 2b. Holder 最小披露 + 生成 kb+jwt（支持从紧凑或 JWS JSON 凭证读取并导出 flattened/general JSON）
 moon run cmd/main -- present "<SD-JWT-OR-JSON>" \
   --select age_equal_or_over.18 \
+  --issuer-jwk '{"kty":"EC","crv":"P-256","x":"YP7UuiVanTHJYet0xjVtaMBJuJI7Yfps5mliLmDyn7Y","y":"eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"}' \
   --holder-jwk '{"kty":"OKP","crv":"Ed25519","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A"}' \
   --aud https://rp.example \
   --nonce req-1 \

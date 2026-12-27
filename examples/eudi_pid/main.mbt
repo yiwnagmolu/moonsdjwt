@@ -60,15 +60,18 @@ fn run_eudi_pid_demo() -> Unit raise {
     issued.compact[:],
     issuer_verifier,
   )
-  let presentation = wallet_cred.present(
-    ["age_equal_or_over.18", "nationalities[0]"],
-    key_binding={
-      signer: holder_signer,
-      aud: "https://shop.example.eu",
-      nonce: "age-check-2026",
-      iat: 1735000100L,
-    },
+  let selected = ["age_equal_or_over.18", "nationalities[0]"]
+  let preview = wallet_cred.preview(selected)
+  println(
+    "Preview automatic parents: " +
+    Json::array(preview.automatic_paths.map(Json::string)).stringify(),
   )
+  let presentation = wallet_cred.present(selected, key_binding={
+    signer: holder_signer,
+    aud: "https://shop.example.eu",
+    nonce: "age-check-2026",
+    iat: 1735000100L,
+  })
 
   // 4. Online Merchant Verifier checks signature, KB-JWT, audience, nonce, typ, and claims
   let policy : @sdjwt.VerificationPolicy = {
@@ -94,6 +97,9 @@ fn run_eudi_pid_demo() -> Unit raise {
 
   // Confirm undisclosed PII is never revealed in processed payload
   let payload = verified.processed_payload
+  if Json::object(preview.processed_payload) != Json::object(payload) {
+    fail("wallet preview differs from verified payload")
+  }
   if payload.contains("given_name") ||
     payload.contains("family_name") ||
     payload.contains("birthdate") {

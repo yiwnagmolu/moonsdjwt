@@ -233,6 +233,79 @@ test "overlapping selections retain ancestor order without revealing siblings" {
 }
 
 ///|
+test "preview shows plaintext siblings and required parents using original indices" {
+  let (priv_key, pub_key, _, _) = make_test_keys()
+  let claims : Map[String, Json] = {
+    "iss": Json::string("demo"),
+    "user": Json::object({
+      "role": Json::string("editor"),
+      "contacts": Json::array([
+        Json::string("private"),
+        Json::object({
+          "name": Json::string("Alice"),
+          "phone": Json::string("hidden"),
+        }),
+      ]),
+    }),
+  }
+  let leaf = "user.contacts[1].name"
+  let frame = @moonsdjwt.ClaimFrame::from_claims(
+    claims,
+    ["user", "user.contacts[*]", leaf, "user.contacts[1].phone"],
+    decoys=2,
+  )
+  let issued = @moonsdjwt.issue_sd_jwt(
+    claims,
+    frame,
+    @jws.JwkSigner::new(priv_key),
+  )
+  let verifier = @jws.JwkVerifier::new(pub_key)
+  let wallet = @moonsdjwt.HolderCredential::receive(issued.compact[:], verifier)
+  let view = wallet.preview([leaf, leaf])
+  assert_eq(view.disclosed_paths, ["user", "user.contacts[1]", leaf])
+  assert_eq(view.automatic_paths, ["user", "user.contacts[1]"])
+  assert_eq(
+    Json::object(view.processed_payload),
+    Json::object({
+      "iss": Json::string("demo"),
+      "user": Json::object({
+        "role": Json::string("editor"),
+        "contacts": Json::array([
+          Json::object({ "name": Json::string("Alice") }),
+        ]),
+      }),
+    }),
+  )
+  assert_eq(wallet.preview([leaf, "user.contacts[*]"]).automatic_paths, ["user"])
+  assert_eq(wallet.preview(["user", leaf]).automatic_paths, ["user.contacts[1]"])
+  assert_true(wallet.preview(["*"]).automatic_paths.is_empty())
+  assert_eq(
+    Json::object(wallet.preview([]).processed_payload),
+    Json::object({ "iss": Json::string("demo") }),
+  )
+  try {
+    ignore(wallet.preview(["missing"]))
+    fail("unknown selector accepted")
+  } catch {
+    @moonsdjwt.InvalidClaimPath(_) => ()
+    err => raise err
+  }
+  try {
+    ignore(wallet.preview([leaf], max_depth=0))
+    fail("depth limit ignored")
+  } catch {
+    @moonsdjwt.MaxDepthExceeded(_) => ()
+    err => raise err
+  }
+  let token = wallet.present([leaf])
+  let result = @moonsdjwt.verify_presentation(token[:], verifier)
+  assert_eq(
+    Json::object(view.processed_payload),
+    Json::object(result.processed_payload),
+  )
+}
+
+///|
 test "issuer rejects reserved digest fields even outside the disclosure frame" {
   let (priv_key, _, _, _) = make_test_keys()
   let signer = @jws.JwkSigner::new(priv_key)

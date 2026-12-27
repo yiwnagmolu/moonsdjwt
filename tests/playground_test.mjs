@@ -10,8 +10,12 @@ new Script(html.match(/<script>([\s\S]+)<\/script>/)[1]);
 const keys = ["age_over_18", "name", "birthdate", "city", "nationality"];
 for (let mask = 0; mask < 2 ** keys.length; mask++) {
   const selected = keys.filter((_, i) => mask & (1 << i));
+  const preview = JSON.parse(sdk.preview(selected.join(",")));
+  assert.ok(!("token" in preview));
   const { token, wallet } = JSON.parse(sdk.present(selected.join(",")));
   const result = JSON.parse(sdk.verify(token, false));
+  assert.deepEqual(preview.payload, result.payload);
+  assert.deepEqual(preview.wallet, wallet);
   assert.equal(result.bound, true);
   assert.equal(result.count, selected.length);
   const { iss, cnf, ...personal } = result.payload;
@@ -23,6 +27,7 @@ for (let mask = 0; mask < 2 ** keys.length; mask++) {
   assert.match(replay.error, /'aud' mismatch/);
   assert.ok(!("payload" in replay));
 }
+assert.ok(JSON.parse(sdk.preview("unknown")).error);
 assert.ok(JSON.parse(sdk.present("unknown")).error);
 assert.ok(JSON.parse(sdk.verify("invalid", false)).error);
 console.log("Playground passed all 32 selections and cross-audience checks.");

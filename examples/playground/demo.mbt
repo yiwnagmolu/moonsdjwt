@@ -14,7 +14,7 @@ let shop = "https://shop.example"
 let challenge = "age-check-demo"
 
 ///|
-fn make_presentation(selection : String) -> Json raise {
+fn make_presentation(selection : String, preview_only~ : Bool) -> Json raise {
   let issuer = issuer_key()
   let holder = @jws.PrivateJwk::parse(
     "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"c2A1Rp7UPedqIG_yUZ358JSUlNuUnbiUpOZuVPvvPg4\"}"[:],
@@ -45,6 +45,13 @@ fn make_presentation(selection : String) -> Json raise {
     for path in selection.split(",") {
       paths.push(path.to_owned())
     }
+  }
+  if preview_only {
+    let view = wallet.preview(paths)
+    return Json::object({
+      "wallet": Json::object(personal),
+      "payload": Json::object(view.processed_payload),
+    })
   }
   let token = wallet.present(paths, key_binding={
     signer: @jws.JwkSigner::new(holder),
@@ -87,9 +94,17 @@ fn failure(err : Error) -> String {
 }
 
 ///|
+#export_name("preview")
+pub fn preview(selection : String) -> String {
+  make_presentation(selection, preview_only=true).stringify() catch {
+    err => failure(err)
+  }
+}
+
+///|
 #export_name("present")
 pub fn present(selection : String) -> String {
-  make_presentation(selection).stringify() catch {
+  make_presentation(selection, preview_only=false).stringify() catch {
     err => failure(err)
   }
 }

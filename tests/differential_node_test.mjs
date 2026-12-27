@@ -185,11 +185,24 @@ function testMoonBitIssueAndPresentVerifiedByNode(runner, artifact) {
       "dc+sd-jwt",
     ]);
 
-    const presOut = runCli(runner, artifact, [
-      "present",
+    const selection = [
       issuedOut.stdout,
       "--select",
       "given_name,address.city,roles[1]",
+      "--issuer-jwk",
+      JSON.stringify(issuer.pubJwk),
+    ];
+    const preview = JSON.parse(runCli(runner, artifact, ["preview", ...selection, "--json"]).stdout);
+    assert.equal(preview.issuer_signature_verified, true);
+    assert.equal(preview.disclosed_count, 3);
+    assert.deepEqual(preview.automatic_paths, []);
+    assert.deepEqual(preview.processed_payload.roles, ["auditor"]);
+    assert.deepEqual(preview.processed_payload.address, { city: "Shanghai" });
+    assert.ok(!("secret" in preview.processed_payload));
+    assert.ok(!("token" in preview));
+    const presOut = runCli(runner, artifact, [
+      "present",
+      ...selection,
       "--holder-jwk",
       JSON.stringify(holder.privJwk),
       "--aud",

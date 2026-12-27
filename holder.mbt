@@ -344,6 +344,15 @@ pub fn HolderCredential::select_disclosures(
   self : HolderCredential,
   selected_paths : Array[String],
 ) -> Array[Disclosure] raise SdJwtError {
+  self.collect_disclosures(selected_paths, None)
+}
+
+///|
+fn HolderCredential::collect_disclosures(
+  self : HolderCredential,
+  selected_paths : Array[String],
+  automatic_paths : Array[String]?,
+) -> Array[Disclosure] raise SdJwtError {
   if selected_paths.is_empty() {
     return []
   }
@@ -368,22 +377,28 @@ pub fn HolderCredential::select_disclosures(
   // each selected child's dependency exactly once, even for shared ancestors.
   for i = self.entries.length() - 1; i >= 0; i = i - 1 {
     let entry = self.entries[i]
-    let mut needed = !parents.is_empty() && parents.contains(entry.digest)
+    let mut explicit = false
     if matched.contains(entry.path) {
       matched[entry.path] = true
-      needed = true
+      explicit = true
     }
     for sel in wildcards {
       if entry_matches_selector(entry.path, sel) {
         matched[sel] = true
-        needed = true
+        explicit = true
       }
     }
-    if needed {
-      out.push(entry.disclosure)
-      if entry.parent_digest is Some(parent) {
-        parents[parent] = true
+    if !explicit {
+      if parents.is_empty() || !parents.contains(entry.digest) {
+        continue
       }
+      if automatic_paths is Some(paths) {
+        paths.push(entry.path)
+      }
+    }
+    out.push(entry.disclosure)
+    if entry.parent_digest is Some(parent) {
+      parents[parent] = true
     }
   }
   for sel in selected_paths {
@@ -393,7 +408,51 @@ pub fn HolderCredential::select_disclosures(
   }
   // Restore credential discovery order (parent before child).
   out.rev_in_place()
+  if automatic_paths is Some(paths) {
+    paths.rev_in_place()
+  }
   out
+}
+
+///|
+/// The payload visible after disclosure, including cleartext claims.
+/// Paths use the original array indices, while processed_payload omits
+/// undisclosed array elements. automatic_paths is a subset of disclosed_paths.
+pub struct PresentationPreview {
+  disclosed_paths : Array[String]
+  automatic_paths : Array[String]
+  processed_payload : Map[String, Json]
+}
+
+///|
+/// Preview the selection without signing a KB-JWT or emitting a token.
+/// This does not authenticate the issuer. Use receive before preview when
+/// the issuer signature must be checked.
+pub fn HolderCredential::preview(
+  self : HolderCredential,
+  selected_paths : Array[String],
+  max_depth~ : Int32 = 32,
+) -> PresentationPreview raise SdJwtError {
+  let automatic_paths : Array[String] = []
+  let disclosures = self.collect_disclosures(
+    selected_paths,
+    Some(automatic_paths),
+  )
+  let issuer_jws = @jws.parse_compact_jws(self.issuer_jwt[:]) catch {
+    err => raise map_jws_error(err)
+  }
+  // Reconstruct from the issuer's original payload and only the disclosures
+  // about to be sent. Filtering the full wallet would miss cleartext siblings.
+  let visible = build_holder_credential(
+    { issuer_jwt: self.issuer_jwt, disclosures, kb_jwt: None, },
+    issuer_jws,
+    max_depth,
+  )
+  {
+    disclosed_paths: visible.disclosed_paths(),
+    automatic_paths,
+    processed_payload: visible.processed_payload,
+  }
 }
 
 ///|

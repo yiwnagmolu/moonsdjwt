@@ -6,7 +6,7 @@ pub(all) struct CliOutcome {
 }
 
 ///|
-let cli_version : String = "moonsdjwt 0.1.8"
+let cli_version : String = "moonsdjwt 0.1.9"
 
 ///|
 fn usage_text() -> String {
@@ -18,7 +18,9 @@ fn usage_text() -> String {
   "    --aud, --nonce, --holder-jwk, --holder-jwks or --kb-max-age require a KB-JWT.\n" +
   "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--format <compact|flattened|general>] [--json]\n" +
   "    Repeat --disclose to combine paths. All paths must match the supplied claims.\n" +
-  "  moonsdjwt present <sd-jwt-or-json> [--select <comma-paths>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--format <compact|flattened|general>] [--json]\n"
+  "  moonsdjwt preview <sd-jwt-or-json> [--select <comma-paths>] [--issuer-jwk <jwk-or-jwks-json>] [--json]\n" +
+  "  moonsdjwt present <sd-jwt-or-json> [--select <comma-paths>] [--issuer-jwk <jwk-or-jwks-json>] [--holder-jwk <private-jwk-json> --aud <aud> --nonce <nonce> --iat <epoch> --alg <alg>] [--format <compact|flattened|general>] [--json]\n" +
+  "    preview and present check the issuer signature only when --issuer-jwk or --issuer-jwks is supplied.\n"
 }
 
 ///|
@@ -128,21 +130,6 @@ fn parse_int64_str(s : String) -> Int64? {
   Some(@string.parse_int64(s[:])) catch {
     _ => None
   }
-}
-
-///|
-fn parse_csv(s : String) -> Array[String] {
-  if s.is_empty() {
-    return []
-  }
-  let out : Array[String] = []
-  for part in s.split(",") {
-    let trimmed = part.trim().to_owned()
-    if !trimmed.is_empty() {
-      out.push(trimmed)
-    }
-  }
-  out
 }
 
 ///|
@@ -884,9 +871,43 @@ fn cmd_issue(args : ArrayView[String]) -> CliOutcome {
 }
 
 ///|
+fn render_preview(
+  preview : @sdjwt.PresentationPreview,
+  verified : Bool,
+  as_json : Bool,
+) -> CliOutcome {
+  let paths = Json::array(preview.disclosed_paths.map(Json::string))
+  let automatic = Json::array(preview.automatic_paths.map(Json::string))
+  let payload = Json::object(preview.processed_payload)
+  let output = if as_json {
+    Json::object({
+      "issuer_signature_verified": Json::boolean(verified),
+      "disclosed_count": Json::number(
+        preview.disclosed_paths.length().to_double(),
+      ),
+      "disclosed_paths": paths,
+      "automatic_paths": automatic,
+      "processed_payload": payload,
+    }).stringify(indent=2)
+  } else {
+    "Issuer signature: " +
+    (if verified { "verified" } else { "NOT CHECKED" }) +
+    "\nDisclosed paths: " +
+    paths.stringify() +
+    "\nAutomatically included parents: " +
+    automatic.stringify() +
+    "\nVisible payload (including cleartext):\n" +
+    payload.stringify(indent=2)
+  }
+  { exit_code: 0, stdout: output, stderr: "", }
+}
+
+///|
 fn cmd_present(args : ArrayView[String]) -> CliOutcome {
+  let preview_only = args[0] == "preview"
   let mut token : String? = None
-  let mut select_csv = ""
+  let selected : Array[String] = []
+  let mut issuer_jwk_str : String? = None
   let mut holder_jwk_str : String? = None
   let mut aud_opt : String? = None
   let mut nonce_opt : String? = None
@@ -901,12 +922,43 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
       as_json = true
       i += 1
     } else if arg == "--select" {
+      if !selected.is_empty() {
+        return {
+          exit_code: 2,
+          stdout: "",
+          stderr: "Use one --select with comma-separated paths\n",
+        }
+      }
       match take_flag_value(args, i, arg) {
         Ok((v, next)) => {
-          select_csv = v
+          for part in v.split(",") {
+            let path = part.trim().to_owned()
+            if path.is_empty() || path.has_prefix("--") {
+              return {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Invalid --select: expected a non-empty path\n",
+              }
+            }
+            selected.push(path)
+          }
           i = next
         }
         Err(e) => return e
+      }
+    } else if arg == "--issuer-jwk" || arg == "--issuer-jwks" {
+      match take_flag_value(args, i, arg) {
+        Ok((v, next)) => {
+          issuer_jwk_str = Some(v)
+          i = next
+        }
+        Err(e) => return e
+      }
+    } else if preview_only && arg.has_prefix("-") {
+      return {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Unsupported option for preview: " + arg + "\n",
       }
     } else if arg == "--holder-jwk" {
       match take_flag_value(args, i, arg) {
@@ -990,13 +1042,46 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
         stderr: "Missing SD-JWT input\n" + usage_text(),
       }
   }
-  let cred = @sdjwt.HolderCredential::from_unverified(tok[:]) catch {
+  if holder_jwk_str is None &&
+    (
+      aud_opt is Some(_) ||
+      nonce_opt is Some(_) ||
+      iat_opt is Some(_) ||
+      alg_opt is Some(_)
+    ) {
+    return {
+      exit_code: 2,
+      stdout: "",
+      stderr: "Key binding options require --holder-jwk\n",
+    }
+  }
+  let cred = try {
+    match issuer_jwk_str {
+      None => @sdjwt.HolderCredential::from_unverified(tok[:])
+      Some(raw) =>
+        match parse_verifier_json(raw, "--issuer-jwk") {
+          Ok(verifier) => @sdjwt.HolderCredential::receive(tok[:], verifier)
+          Err(e) => return e
+        }
+    }
+  } catch {
     err =>
       return {
         exit_code: 1,
         stdout: "",
         stderr: "Invalid credential: " + err.to_string(),
       }
+  }
+  if preview_only {
+    let preview = cred.preview(selected) catch {
+      err =>
+        return {
+          exit_code: 1,
+          stdout: "",
+          stderr: "Preview failed: " + err.to_string(),
+        }
+    }
+    return render_preview(preview, issuer_jwk_str is Some(_), as_json)
   }
   let kb_req : @sdjwt.KeyBindingRequest? = match holder_jwk_str {
     None => None
@@ -1051,10 +1136,7 @@ fn cmd_present(args : ArrayView[String]) -> CliOutcome {
       usage_text(),
     }
   }
-  let out_pres = cred.present_to_presentation(
-    parse_csv(select_csv),
-    key_binding?=kb_req,
-  ) catch {
+  let out_pres = cred.present_to_presentation(selected, key_binding?=kb_req) catch {
     err =>
       return {
         exit_code: 1,
@@ -1107,7 +1189,7 @@ pub fn run_cli_args(args : ArrayView[String]) -> CliOutcome {
     "audit" => cmd_audit(args)
     "verify" => cmd_verify(args)
     "issue" => cmd_issue(args)
-    "present" => cmd_present(args)
+    "preview" | "present" => cmd_present(args)
     other =>
       {
         exit_code: 2,
