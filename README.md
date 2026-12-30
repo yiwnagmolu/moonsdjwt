@@ -3,9 +3,33 @@
 [![CI](https://github.com/yiwnagmolu/moonsdjwt/actions/workflows/ci.yml/badge.svg)](https://github.com/yiwnagmolu/moonsdjwt/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-> **IETF RFC 9901 Selective Disclosure for JSON Web Tokens (`SD-JWT`, `SD-JWT+KB`, Section 8 JWS JSON Serialization) in pure MoonBit — zero third-party module dependencies, cross-target (`wasm-gc` / `wasm` / `js`) portable, verified against official RFC 9901 test vectors and Node.js/OpenSSL.**
-
 `moonsdjwt` 是用纯 MoonBit 实现的 **RFC 9901 选择性披露 JWT** 协议库和命令行工具。签发方可以签发包含多个字段的凭证，持有者按需出示其中一部分，验证方可以核验签名和持有者密钥绑定。库只依赖 `moonbitlang/core`，支持离线结构审计。
+
+[安装库](#安装) · [Mooncakes](https://mooncakes.io/docs/yiwnagmolu/moonsdjwt/) · [下载离线演示](https://github.com/yiwnagmolu/moonsdjwt/releases/download/v0.1.10/moonsdjwt-demo.html) · [查看 CI](https://github.com/yiwnagmolu/moonsdjwt/actions/workflows/ci.yml)
+
+## 从源码运行
+
+安装 [MoonBit 工具链](https://www.moonbitlang.com/download/)（`moonc` 1.0.0-rc3 或更高）和 Node.js 22 或更高版本。无需安装 npm 依赖或准备密钥。下列命令可在 PowerShell 和 Bash 中逐行执行。
+
+```sh
+git clone https://github.com/yiwnagmolu/moonsdjwt.git
+cd moonsdjwt
+node scripts/check-toolchain.mjs
+moon check -d --target wasm-gc
+moon build --release --target wasm-gc . cmd/main
+moon test --target wasm-gc
+moon run examples/eudi_pid --target wasm-gc
+moon run examples/agent_delegation --target wasm-gc
+node examples/ci_audit.mjs
+```
+
+| 场景 | 实现及复现结果 |
+| --- | --- |
+| [数字身份年龄核验](examples/eudi_pid/main.mbt) | 自动补齐年龄父项，预览与验签后的载荷一致。输出 `Key Binding verified: true` 和 `Audit findings: 0`，姓名、生日保持隐藏。 |
+| [Agent 工具授权](examples/agent_delegation/main.mbt) | 分别向文件服务和数据库出示最小权限，跨服务重放时输出 `Cross-audience replay blocked: true`。 |
+| [CI 凭证审计](examples/ci_audit.mjs) | 脚本构建并调用 MoonBit CLI，依次输出 `PASS`、`BLOCK`、`BLOCK`。两个拒绝均符合预期时，整个示例以 0 退出。 |
+
+[CI 工作流](.github/workflows/ci.yml) 在 `wasm-gc`、`wasm` 和 `js` 上分别执行检查、发布构建、测试、三个场景、Node.js 双向验证及基准冒烟测试。JS 任务另行测试离线演示的 32 种字段组合。
 
 ## 亲手试试 · 证明已满 18 岁，保留生日隐私
 
@@ -26,17 +50,16 @@
 
 ## 核心特性
 
-- **零外部依赖 · 全目标可移植**
+- **零第三方模块依赖**
   - `moon.mod` 零第三方依赖，内建纯 MoonBit 密码学原语包 `yiwnagmolu/moonsdjwt/crypto` 与 JWS 抽象包 `yiwnagmolu/moonsdjwt/jws`。
-  - 通过 `moon check -d`（0 警告）和全量测试，同时支持 `wasm-gc`、`wasm` 与 `js` 后端，可直接嵌入浏览端 Wallet、Wasmtime/Cloudflare Workers、Node.js 或边缘设备验证器。
-- **完整 IETF RFC 9901 协议覆盖**
+- **IETF RFC 9901 支持范围**
   - **Compact Serialization**（`<Issuer-JWT>~<Disclosure 1>~...~[<KB-JWT>]`）与 **Section 8 Flattened / General JWS JSON Serialization**（严格校验仅 `signatures[0].header` 可携带 `disclosures` / `kb_jwt`）。
   - **全形态 Disclosure 建模**：扁平对象属性、嵌套子对象（Structured）、递归披露（Recursive）、数组元素（`{"...": "<digest>"}`）以及混淆诱饵摘要（Decoy Digests），`_sd` 数组按字典序排序。
   - **全量 `_sd_alg` 摘要家族**：原生支持 `sha-256`、`sha-384`、`sha-512`；Disclosure 哈希严格对接收到的原始 Base64url ASCII 字节串计算，保留原文抗正则化差异。
   - **Holder Key Binding（Section 4.3 & Section 7.2 / 7.3）**：自动追踪并附带递归父级 Disclosure，支持 `cnf.jwk` / `aud` / `nonce` / `iat` / `kb_max_age_seconds` / `sd_hash` 强校验；Holder 接收凭证时严格拒绝含 KB-JWT 的 `SD-JWT+KB`。
 - **原语齐全 · 可扩展接口**
   - 原生 JWK / JWS 支持 **ES256**（NIST P-256 + RFC 6979 确定性签名）、**EdDSA**（Ed25519 RFC 8032）、**HS256 / HS384 / HS512**（HMAC-SHA2）。
-  - 开放式 `pub(open) trait Signer` / `pub(open) trait Verifier`（以及 `FnSigner` / `FnVerifier` / `JwksVerifier` 适配器），可零改动接入 WebCrypto、KMS、HSM 或 Passkey/WebAuthn 后端。
+  - 通过 `Signer` 和 `Verifier` 接口接入外部签名服务。调用方负责实现密钥访问和签名格式转换。
 - **Section 9 安全加固与离线审计器**
   - 严格执行无填充 RFC 4648 Base64url 解码（拒绝 `=`、`+`、`/`、空白、非零尾随填充位与错位长度）。
   - 严格拒绝 `alg: "none"`、算法混淆、嵌套 `_sd_alg`、重复密钥名（`reject_duplicate_keys=true`）、保留字段名（`_sd` / `...`）覆盖、重复摘要、未引用 Disclosure 注入及超深递归结构（`max_depth` 防护）。
@@ -61,16 +84,18 @@
 在 MoonBit 项目根目录运行以下命令，从 [Mooncakes](https://mooncakes.io/docs/yiwnagmolu/moonsdjwt/) 安装。
 
 ```bash
-moon add yiwnagmolu/moonsdjwt
+moon add yiwnagmolu/moonsdjwt@0.1.10
 ```
 
-在需要调用的包 `moon.pkg` 中导入：
+在可执行包的 `moon.pkg` 中配置以下导入和入口类型。已有项目可将两个导入合并到原有配置。
 
 ```moonbit
 import {
   "yiwnagmolu/moonsdjwt" @sdjwt,
   "yiwnagmolu/moonsdjwt/jws",
 }
+
+pkgtype(kind: "executable")
 ```
 
 ---
@@ -79,7 +104,14 @@ import {
 
 ### 1. Issuer 签发 -> Holder 选择性披露（含 `kb+jwt`）-> Verifier 校验
 
+在可执行包的 `main.mbt` 中放入以下代码并运行 `moon run .`。以下私钥为公开测试数据，只能用于演示。
+
 ```moonbit
+fn main {
+  try! flow_example()
+}
+
+///|
 fn flow_example() -> Unit raise {
   let issuer_priv = @jws.PrivateJwk::parse(
     "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}"[:],
@@ -170,6 +202,10 @@ let custom_verifier = @jws.FnVerifier::new(fn(alg, kid, signing_input, sig) {
 
 ### 3. 离线结构审计（RFC 9901 Section 9）
 
+`audit` 按报文结构和摘要关系检查输入，不校验签发方或持有者的签名。做授权决定前需使用可信密钥执行 `verify`，并核对业务所需的声明。项目未经过独立密码学安全审计。
+
+仓库版本增加了盐值复用告警。它只比较本次输入中实际提供的不同披露项。短盐告警按 Base64url 解码后的字节长度估算，解码失败时使用 UTF-8 字节长度。长度检查无法证明随机性。兼容已有工具，短盐仍使用 `RFC9901-S9.3-LOW-SALT-ENTROPY` 代码。
+
 无需持有 Issuer 私钥/公钥，即可检查报文格式、嵌套 `_sd_alg`、重复字段、未引用 Disclosure、`sd_hash` 一致性、`alg: "none"` 及缺少诱饵/持有者绑定等安全告警：
 
 ```moonbit
@@ -182,6 +218,15 @@ if report.has_errors() {
 ---
 
 ## `moonsdjwt` 命令行工具
+
+以下命令从仓库根目录运行。`audit --summary` 是主分支新增功能，适合 CI 日志。它只输出计数、级别和诊断代码。单独使用 `--json` 会包含完整载荷、盐值和披露详情。摘要模式不保护进程参数、命令历史或流水线对命令的回显，请仅用虚构样本运行下方演示。
+
+| 审计结果 | 默认退出码 | `--strict` 退出码 |
+| --- | ---: | ---: |
+| 无问题或仅有提示 | 0 | 0 |
+| 有警告，无错误 | 0 | 1 |
+| 存在错误或无法解析凭证 | 1 | 1 |
+| 调用参数有误 | 2 | 2 |
 
 `preview` 和 `present` 使用相同的 `--select` 规则。多个路径用逗号分隔，只传一次。省略此参数可隐藏全部可选项，明文字段仍然可见。
 
@@ -228,8 +273,8 @@ moon run cmd/main -- verify "<SD-JWT+KB>" \
   --now 1735000120 --kb-max-age 30 --leeway 2 \
   --require-string iss https://issuer.example --require-true age_equal_or_over.18 --json
 
-# 4. 离线安全审计（同样支持 General 多签名的 --signature-index；--strict 下存在 Warning 也返回退出码 1）
-moon run cmd/main -- audit "<SD-JWT+KB>" --signature-index 0 --strict --json
+# 4. 离线结构审计，日志仅保留摘要
+moon run cmd/main -- audit "<SD-JWT+KB>" --signature-index 0 --strict --summary
 
 # 5. 结构透视（文本模式附带 Disclosed paths: 已披露路径汇总）
 moon run cmd/main -- inspect "<SD-JWT+KB>" --signature-index 0 --json

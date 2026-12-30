@@ -13,7 +13,8 @@ fn usage_text() -> String {
   "Usage:\n" +
   "  moonsdjwt --version\n" +
   "  moonsdjwt inspect <sd-jwt-or-json> [--signature-index <n>] [--json]\n" +
-  "  moonsdjwt audit <sd-jwt-or-json> [--signature-index <n>] [--strict] [--json]\n" +
+  "  moonsdjwt audit <sd-jwt-or-json> [--signature-index <n>] [--strict] [--json] [--summary]\n" +
+  "    --summary emits JSON with counts and finding codes only. --json alone includes claim values and salts.\n" +
   "  moonsdjwt verify <sd-jwt-or-json> --issuer-jwk <jwk-or-jwks-json> [--signature-index <n>] [--require-kb] [--holder-jwk <jwk-or-jwks-json>] [--aud <aud>] [--nonce <nonce>] [--typ <typ>] [--now <epoch> [--leeway <seconds>] [--kb-max-age <seconds>]] [--require-claim <name>] [--require-path <path>] [--require-true <path>] [--require-string <path> <value>] [--require-member <path> <value>] [--json]\n" +
   "    --aud, --nonce, --holder-jwk, --holder-jwks or --kb-max-age require a KB-JWT.\n" +
   "  moonsdjwt issue --claims <json> --issuer-jwk <private-jwk-json> [--disclose <comma-paths>] [--decoys <n>] [--holder-jwk <public-jwk-json>] [--alg <ES256|EdDSA|HS256|HS384|HS512>] [--hash <sha-256|sha-384|sha-512>] [--typ <typ>] [--seed <seed>] [--format <compact|flattened|general>] [--json]\n" +
@@ -241,7 +242,50 @@ fn cmd_inspect(args : ArrayView[String]) -> CliOutcome {
 }
 
 ///|
+// Only emit fields derived from counts and internal finding codes. In
+// particular, messages and JOSE header strings can contain input data.
+fn audit_summary(report : @sdjwt.AuditReport) -> Json {
+  let mut errors = 0
+  let mut warnings = 0
+  let findings : Array[Json] = []
+  for finding in report.findings {
+    match finding.severity {
+      Error => errors += 1
+      Warning => warnings += 1
+      Info => ()
+    }
+    findings.push(
+      Json::object({
+        "severity": Json::string(finding.severity.label()),
+        "code": Json::string(finding.code),
+      }),
+    )
+  }
+  Json::object({
+    "error_count": Json::number(errors.to_double()),
+    "warning_count": Json::number(warnings.to_double()),
+    "disclosed_count": Json::number(report.disclosed_count.to_double()),
+    "findings": Json::array(findings),
+  })
+}
+
+///|
 fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
+  let summary = args.contains("--summary")
+  let outcome = run_audit(args, summary)
+  if summary && !outcome.stderr.is_empty() {
+    let message = if outcome.exit_code == 2 {
+      "Invalid audit arguments\n"
+    } else {
+      "Could not parse or audit input\n"
+    }
+    return { ..outcome, stderr: message, }
+  }
+  outcome
+}
+
+///|
+fn run_audit(args : ArrayView[String], summary : Bool) -> CliOutcome {
   let mut token : String? = None
   let mut signature_index = 0
   let mut strict = false
@@ -251,6 +295,8 @@ fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
     let arg = args[i]
     if arg == "--strict" {
       strict = true
+      i += 1
+    } else if arg == "--summary" {
       i += 1
     } else if arg == "--json" {
       as_json = true
@@ -298,7 +344,13 @@ fn cmd_audit(args : ArrayView[String]) -> CliOutcome {
   }
   let failed = report.has_errors() || (strict && report.has_warnings())
   let code = if failed { 1 } else { 0 }
-  if as_json {
+  if summary {
+    {
+      exit_code: code,
+      stdout: audit_summary(report).stringify(indent=2),
+      stderr: "",
+    }
+  } else if as_json {
     {
       exit_code: code,
       stdout: report.to_json().stringify(indent=2),

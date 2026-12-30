@@ -103,6 +103,43 @@ test "CLI issue -> present -> verify -> audit -> inspect dispatch" {
 }
 
 ///|
+test "audit summary omits input data on success, strict failure and invalid input" {
+  let issued = run_cli_args(
+    [
+      "issue", "--claims", "{\"iss\":\"private-issuer\",\"email\":\"private@example.com\"}",
+      "--disclose", "email", "--typ", "JWT", "--format", "general", "--issuer-jwk",
+      "{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"ya-p2EW6dRZrXCFXZ7HWk05Qw9s26JsSe4piKxIPZyE\"}",
+    ][:],
+  )
+  assert_eq(issued.exit_code, 0)
+  let normal = run_cli_args(["audit", issued.stdout, "--summary"][:])
+  let strict = run_cli_args(
+    ["audit", issued.stdout, "--strict", "--json", "--summary"][:],
+  )
+  assert_eq(normal.exit_code, 0)
+  assert_eq(strict.exit_code, 1)
+  assert_eq(normal.stdout, strict.stdout)
+  assert_true(strict.stdout.contains("RFC9901-S9.11-GENERIC-TYP"))
+  assert_true(strict.stdout.contains("\"warning_count\": 1"))
+  for
+    field in [
+      "private", "email", "salt", "digest", "message", "processed_payload", "issuer_typ",
+    ] {
+    assert_false(strict.stdout.contains(field))
+  }
+  for
+    args in [
+      ["audit", "private", "--summary"],
+      ["audit", "extra", "private", "--summary"],
+    ] {
+    let rejected = run_cli_args(args[:])
+    assert_true(rejected.exit_code != 0)
+    assert_eq(rejected.stdout, "")
+    assert_false(rejected.stderr.contains("private"))
+  }
+}
+
+///|
 test "CLI disclosure limit counts required parents once and rejects before signing" {
   let issued = run_cli_args(
     [

@@ -106,6 +106,16 @@ fn run_eudi_pid_demo() -> Unit raise {
     payload.contains("birthdate") {
     fail("undisclosed PII leaked into verified payload")
   }
+  // Concealing every child leaves the public address container empty.
+  guard verified.require_path("address") is Object(address) &&
+    address.is_empty() else {
+    fail("unexpected address details")
+  }
+  if verified.require_path("nationalities") != Json::array([Json::string("DE")]) ||
+    verified.require_path("age_equal_or_over") !=
+    Json::object({ "18": Json::boolean(true) }) {
+    fail("expected only the selected nationality and age threshold")
+  }
   if audit.has_errors() {
     fail("unexpected RFC 9901 security audit errors")
   }

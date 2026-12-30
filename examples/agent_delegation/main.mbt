@@ -127,6 +127,11 @@ fn run_agent_delegation_demo() -> Unit raise {
     db_verified.processed_payload.contains("user_email") {
     fail("sensitive user_email leaked to an MCP tool server")
   }
+  guard fs_verified.require_path("db_scope") is Object(scope) &&
+    scope.is_empty() &&
+    !db_verified.processed_payload.contains("workspace_root") else {
+    fail("service-specific scope leaked to another MCP server")
+  }
 
   // Replaying Filesystem presentation to Database MCP server MUST fail on aud/nonce!
   let mut replay_blocked = false

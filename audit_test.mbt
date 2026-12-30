@@ -1,5 +1,40 @@
 ///|
-test "Security auditor flags low salt entropy, concealed validity claims, missing typ, and broken sd_hash" {
+test "audit reports reused salts across different disclosures without printing their values" {
+  let (issuer, _, _, _) = make_test_keys()
+  let claims : Map[String, Json] = {
+    "name": Json::string("Alice"),
+    "roles": Json::array([Json::string("member")]),
+  }
+  let salt = "MDEyMzQ1Njc4OWFiY2RlZg"
+  let issued = @moonsdjwt.issue_sd_jwt(
+    claims,
+    @moonsdjwt.ClaimFrame::from_claims(claims, ["name", "roles[0]"]),
+    @jws.JwkSigner::new(issuer),
+    typ="example+sd-jwt",
+    salt_source=@moonsdjwt.Deterministic([salt, salt]),
+  )
+  let report = @moonsdjwt.audit_token(issued.compact[:])
+  assert_true(report.has_warnings())
+  assert_false(report.has_errors())
+  let codes = report.findings.map(fn(f) { f.code })
+  assert_true(codes.contains("RFC9901-S9.3-REUSED-SALT"))
+  assert_false(codes.contains("RFC9901-S9.3-LOW-SALT-ENTROPY"))
+  for f in report.findings {
+    assert_false(f.message.contains(salt))
+  }
+  let wallet = @moonsdjwt.HolderCredential::from_unverified(issued.compact[:])
+  let partial = wallet.present(["name"])
+  assert_false(@moonsdjwt.audit_token(partial[:]).has_warnings())
+  let duplicate = partial + wallet.select_disclosures(["name"])[0].encoded + "~"
+  let repeated = @moonsdjwt.audit_token(duplicate[:])
+  assert_true(repeated.has_errors())
+  assert_false(
+    repeated.findings.map(fn(f) { f.code }).contains("RFC9901-S9.3-REUSED-SALT"),
+  )
+}
+
+///|
+test "Security auditor flags short salts, concealed validity claims, missing typ, and broken sd_hash" {
   let priv_jwk = @jws.PrivateJwk::parse(
     "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"d\":\"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A\"}"[:],
   )
@@ -20,6 +55,9 @@ test "Security auditor flags low salt entropy, concealed validity claims, missin
   let codes = report.findings.map(fn(f) { f.code })
   assert_true(codes.contains("RFC9901-S9.11-MISSING-EXPLICIT-TYP"))
   assert_true(codes.contains("RFC9901-S9.3-LOW-SALT-ENTROPY"))
+  for finding in report.findings {
+    assert_false(finding.message.contains("'short'"))
+  }
   assert_true(codes.contains("RFC9901-S9.7-CONCEALED-VALIDITY-CLAIM"))
 
   // Healthy SD-JWT with explicit typ, random 128-bit salts, and decoys produces 0 warnings

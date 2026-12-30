@@ -147,7 +147,9 @@ pub fn AuditReport::to_json(self : AuditReport) -> Json {
 }
 
 ///|
-fn salt_byte_entropy(salt : String) -> Int32 {
+// This estimates encoded length only. Observing a salt cannot establish
+// how much randomness the issuer used to generate it.
+fn salt_byte_length(salt : String) -> Int32 {
   let decoded = @crypto.base64url_decode(salt[:]) catch {
     _ => return @utf8.encode(salt[:]).length()
   }
@@ -447,7 +449,8 @@ pub fn audit_token(
     Some(_) => raise UnsupportedHashAlg("_sd_alg must be a string")
   }
   let disc_map : Map[String, Disclosure] = Map([])
-  for d in pres.disclosures {
+  let seen_salts : Map[String, Bool] = Map([])
+  for i, d in pres.disclosures {
     let dig = d.digest(sd_alg)
     if disc_map.contains(dig) {
       findings.push({
@@ -457,14 +460,22 @@ pub fn audit_token(
       })
     } else {
       disc_map[dig] = d
+      if seen_salts.contains(d.salt) {
+        findings.push({
+          severity: Warning,
+          code: "RFC9901-S9.3-REUSED-SALT",
+          message: "disclosure at index \{i} reuses a salt from another disclosure",
+        })
+      }
+      seen_salts[d.salt] = true
     }
-    if salt_byte_entropy(d.salt) < 16 {
+    let length = salt_byte_length(d.salt)
+    if length < 16 {
       findings.push({
         severity: Warning,
+        // Preserve the existing code for consumers of audit reports.
         code: "RFC9901-S9.3-LOW-SALT-ENTROPY",
-        message: "disclosure salt '" +
-        d.salt +
-        "' has less than 128 bits (16 bytes) of entropy",
+        message: "disclosure at index \{i} has a short salt (estimated \{length} bytes, expected at least 16)",
       })
     }
     match d.claim_name {
